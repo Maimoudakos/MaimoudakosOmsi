@@ -256,7 +256,8 @@ pub(crate) fn items(app: &App, kind: &ListKind) -> Vec<(String, String)> {
                 let bus = app.player.as_ref().map(|p| &p.vehicle);
                 // (#2859) the two crew labels are player-facing: every language in app.yml
                 // needs them, or a translated player sees the English key instead.
-                if omsi_lan::passenger::aboard_inside(lan, p.id, bus) {
+                let aboard = omsi_lan::passenger::aboard_inside(lan, p.id, bus);
+                if aboard {
                     out.push(if app.net.crew.is_conductor(p.id) {
                         (
                             tr("No longer the conductor of my bus"),
@@ -269,13 +270,9 @@ pub(crate) fn items(app: &App, kind: &ListKind) -> Vec<(String, String)> {
                         )
                     });
                 }
-            }
-            let aboard = app.net.lan.as_ref().is_some_and(|l| {
-                let bus = app.player.as_ref().map(|p| &p.vehicle);
-                omsi_lan::passenger::aboard_inside(l, p.id, bus)
-            });
-            for (text, does) in app.wheel_lines(p.id, aboard) {
-                out.push((tr(text), format!("wheel {does} {}", t.tag())));
+                for (text, does) in app.net.wheel.lines(p.id, aboard) {
+                    out.push((tr(text), format!("wheel {does} {}", t.tag())));
+                }
             }
             // (an admin's: silencing a player's voice for the whole session, or taking them away)
             let acts = rights.is_some()

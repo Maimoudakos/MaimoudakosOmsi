@@ -34,6 +34,7 @@ pub mod public_list;
 pub mod remote;
 pub mod remote_load;
 pub mod server_cfg;
+pub mod shared_wheel;
 pub mod short_code;
 pub mod spawn;
 pub mod sync;

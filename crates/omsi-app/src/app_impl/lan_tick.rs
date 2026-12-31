@@ -67,12 +67,7 @@ impl App {
         let frame = lan::LanInput {
             listener: self.camera.as_ref().map(|c| c.position),
             muffled: self.cam.in_cab || self.net.inside_remote.is_some(),
-            riders: self
-                .session
-                .humans
-                .as_ref()
-                .map(|h| h.riding())
-                .unwrap_or(0),
+            riders: self.session.humans.as_ref().map_or(0, |h| h.riding()),
             clock: Some(&self.clock),
             tour: self
                 .session
@@ -81,6 +76,7 @@ impl App {
                 .map(|d| format!("{}/{}", d.line, d.tour)),
             walker,
             inside_of: self.net.inside_remote,
+            at_wheel_of: self.net.wheel.borrowing.owner(),
             radio_keyed,
             collisions: self.settings.player_collisions && !self.paused,
             waving: driver.is_some_and(|d| d.waving()),

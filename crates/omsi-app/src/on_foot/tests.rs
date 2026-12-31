@@ -691,3 +691,43 @@ fn the_driver_gets_out_of_a_tram_without_a_cabin_and_in_again() {
     assert!(app.foot_key(KeyCode::KeyG, true, false, false, false));
     assert!(app.session.on_foot.is_none(), "{:?}", app.service_msg);
 }
+
+#[test]
+fn at_the_wheel_of_anothers_bus_the_view_is_from_its_seat_and_turns_with_it() {
+    let mut bus = crate::schedule::tests::script_test_vehicle("", "", "");
+    std::sync::Arc::make_mut(&mut bus.ty).def.cameras_driver = vec![omsi_vehicle::Camera {
+        pos: [-0.6, 5.0, 2.0],
+        pitch: -8.0,
+        ..Default::default()
+    }];
+    let id = BusId::Ai(7);
+    let mut f = walker();
+    let mut cam = omsi_render::Camera {
+        position: DVec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+        fov_deg: 60.0,
+        near: 0.1,
+        far: 6000.0,
+    };
+    // (not in it yet: the eyes stay the walker's)
+    let before = cam.position;
+    f.bus_turn = None;
+    f.see_from_wheel(&bus, Some(&mut cam));
+    assert_eq!(cam.position, before);
+    f.bus_turn = Some((id, 40.0));
+    f.look_ahead(0.0, -8.0);
+    // the bus turns between two frames, and the player looks 25 degrees to the right
+    turn_with_bus(&mut f, Some((id, 50.0)));
+    f.yaw += 25.0;
+    f.see_from_wheel(&bus, Some(&mut cam));
+    let want = crate::player::wheel::seat_view(&bus, (25.0, -8.0)).unwrap();
+    assert!((cam.position - want.0).length() < 1e-6);
+    assert!((cam.yaw - want.1).abs() < 1e-3 && (cam.pitch - want.2).abs() < 1e-3);
+    // the free camera flies on its own
+    f.cam = FootCam::Free;
+    cam.position = before;
+    f.see_from_wheel(&bus, Some(&mut cam));
+    assert_eq!(cam.position, before);
+}

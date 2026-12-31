@@ -189,6 +189,47 @@ pub(crate) fn driver_eye(p: &Player) -> DVec3 {
     }
 }
 
+/// The bus whose mirrors are drawn: the player's, or another player's they drive.
+#[derive(Clone, Copy)]
+pub(crate) struct MirrorBus<'a> {
+    pub(crate) vehicle: &'a omsi_sim::VehicleInstance,
+    pub(crate) uid: u64,
+    /// Where the driver's eye is.
+    eye: DVec3,
+    own: bool,
+    /// The mirrors as the player set them: moved, their field of view, turned.
+    set: (&'a [[f32; 3]], &'a [f32], &'a [[f32; 2]]),
+    /// They are being set.
+    pub(crate) dirty: bool,
+}
+
+impl<'a> MirrorBus<'a> {
+    pub(crate) fn own(p: &'a Player) -> Self {
+        MirrorBus {
+            vehicle: &p.vehicle,
+            uid: p.uid,
+            eye: driver_eye(p),
+            own: true,
+            set: (&p.mirror_shifts, &p.mirror_fovs, &p.mirror_offsets),
+            dirty: p.mirrors_dirty,
+        }
+    }
+
+    /// The bus of player `id`, as this player drives it.
+    pub(crate) fn driven(vehicle: &'a omsi_sim::VehicleInstance, id: u32) -> Self {
+        let eye = crate::player::wheel::seat_view(vehicle, (0.0, 0.0));
+        MirrorBus {
+            vehicle,
+            // (no bus of ours has such a number)
+            uid: u64::MAX - id as u64,
+            eye: eye.map_or(vehicle.position, |e| e.0),
+            own: false,
+            set: (&[], &[], &[]),
+            dirty: false,
+        }
+    }
+}
+
 /// Which of the vehicle's mirrors [`render_mirrors`] draws.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum MirrorPick<'a> {
@@ -218,7 +259,7 @@ pub(crate) fn render_mirrors(
     renderer: &mut Renderer,
     scene: &mut Scene,
     world: &scene::World,
-    p: &Player,
+    bus: MirrorBus,
     lighting: &omsi_render::Lighting,
     pick: MirrorPick,
     // the view being drawn: camera, its aspect and its size in pixels (the size is
@@ -229,27 +270,25 @@ pub(crate) fn render_mirrors(
 ) -> MirrorDraw {
     // (aimed from the eye of the view being drawn, as Omsi.exe aims them - from the
     // driver's without one)
-    let eye = view
-        .as_ref()
-        .map(|v| v.0.position)
-        .unwrap_or_else(|| driver_eye(p));
+    let eye = view.as_ref().map(|v| v.0.position).unwrap_or(bus.eye);
     // the leading vehicle's cameras, then its rear sections' (openOMSI: numbered on from the
     // last of the one in front, so a screen in the cab can show a camera on a rear door),
     // each aimed and placed in its own body
-    let v = &p.vehicle;
+    let v = bus.vehicle;
+    let (shifts, fovs, offsets) = bus.set;
     let mut cams: Vec<(omsi_vehicle::Camera, (DVec3, f32, f32, f32))> = Vec::new();
     let aim = |i: usize, c: &omsi_vehicle::Camera, position: DVec3, rot: glam::Mat4| {
         let c = adjusted(
             c,
-            p.mirror_shifts.get(i).copied().unwrap_or([0.0; 3]),
-            p.mirror_fovs.get(i).copied().unwrap_or(0.0),
+            shifts.get(i).copied().unwrap_or([0.0; 3]),
+            fovs.get(i).copied().unwrap_or(0.0),
         );
         mirror_view_in(
             position,
             rot,
             &c,
             eye,
-            p.mirror_offsets.get(i).copied().unwrap_or([0.0; 2]),
+            offsets.get(i).copied().unwrap_or([0.0; 2]),
         )
     };
     for c in &v.ty.def.cameras_reflexion {
@@ -279,7 +318,12 @@ pub(crate) fn render_mirrors(
     // on meshes under mutually exclusive [visible] variants, and the largest of those is
     // not necessarily the one on the bus - its quad sat off its screen, and only a slack
     // sphere around its centre had kept the picture updating
-    let glass_cands = world.mirror_glass.lock().clone();
+    // (the player's own bus's: another's is taken to be where its cameras are)
+    let glass_cands = if bus.own {
+        world.mirror_glass.lock().clone()
+    } else {
+        Vec::new()
+    };
     // every surface this bus draws for a mirror (see `shown_mirror_glasses`): a
     // double mirror's two glasses share one slot's picture, and the picture must
     // redraw while either is in view - the largest alone (the `glass` pick below,
@@ -423,7 +467,7 @@ pub(crate) fn render_mirrors(
             .is_some_and(|tex| renderer.render_texture_size(scene, tex).is_some())
     });
     let mut refresh = world.mirror_refresh.lock();
-    refresh.prepare(p.uid, cams.len());
+    refresh.prepare(bus.uid, cams.len());
     let draw = match pick {
         MirrorPick::Turns { budget, .. } => refresh.choose(plan.clone(), budget),
         _ => plan.clone(),

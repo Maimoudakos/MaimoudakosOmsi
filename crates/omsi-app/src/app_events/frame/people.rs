@@ -156,7 +156,7 @@ impl App {
 crate::app::stage_ctx!(
     /// The stage after the people's part of the game.
     AfterHumansCx {
-        reads: [clock],
+        reads: [clock, net],
         writes: [people, view, player, ui, integrations]
     }
 );
@@ -166,6 +166,11 @@ crate::app::stage_ctx!(
 pub(super) fn after_humans(cx: AfterHumansCx, dt: f32) {
     if let Some(f) = cx.people.on_foot.as_mut() {
         f.after_humans(cx.people.humans.as_ref(), cx.view.camera.as_mut());
+        let driven = cx.net.wheel.borrowing.owner();
+        let bus = driven.and_then(|id| cx.net.remotes.remotes.get(&id));
+        if let Some(b) = bus.filter(|_| f.eye_aboard().is_some()) {
+            f.see_from_wheel(b.vehicle(), cx.view.camera.as_mut());
+        }
     }
     if !*cx.clock.paused {
         cx.player
@@ -244,9 +249,9 @@ pub(super) fn humans(cx: HumansCx, dt: f32) {
         let driven = (cx.player.player.as_ref()).is_some_and(|p| p.wheel.afar.is_some());
         h.driver_away = !driven
             && cx.people.on_foot.as_ref().is_some_and(|f| {
-            let own = Some(crate::humans::BusId::Player);
-            f.seat.map(|s| s.0) != own && f.inside.map(|i| i.0) != own
-        });
+                let own = Some(crate::humans::BusId::Player);
+                f.seat.map(|s| s.0) != own && f.inside.map(|i| i.0) != own
+            });
         // (OMSI's `AIPassFactor`, the passengers setting in per cent)
         steps::humans_by_hour(
             h,

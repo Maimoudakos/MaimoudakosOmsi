@@ -558,6 +558,9 @@ impl App {
             && !self.input.mouse_drive
             && matches!(self.view.as_str(), "driver" | "pax");
         if self.view != "free" && ((self.menus.hover.is_some() && !zooming) || vr_cockpit) {
+            if self.notch_afar(-amount * 40.0) {
+                return;
+            }
             let ray = self
                 .camera
                 .as_ref()

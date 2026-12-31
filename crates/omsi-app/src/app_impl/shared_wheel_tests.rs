@@ -1,5 +1,5 @@
 use super::*;
-use omsi_net::control::{Axes, ControlIn, Drive, Event};
+use omsi_net::control::{Axes, Body, ControlIn, Drive, Event};
 
 const DRIVER: u32 = 2;
 
@@ -17,9 +17,8 @@ fn lent(test: impl FnOnce(&mut App, u32)) {
             "",
         );
         let p = crate::spawn::test_player(bus, vec![]);
-        app.net.wheel.bus = Some(p.uid);
+        app.net.wheel.offer(DRIVER, Some(p.uid));
         app.player = Some(p);
-        assert!(app.net.wheel.lending.offer(DRIVER));
         let said = app.net.wheel.lending.step(0.0).say;
         let (word, n) = omsi_lan::control::parse(&said[0].1).unwrap();
         assert_eq!(word, Word::Offer);
@@ -86,7 +85,7 @@ fn another_bus_and_the_end_of_the_session_end_the_lending() {
     lent(|app, n| {
         app.wheel_word(DRIVER, Word::Yes, n);
         drive(app, n, 1, 1.0, horn());
-        app.net.wheel.bus = Some(u64::MAX);
+        app.player.as_mut().unwrap().uid = u64::MAX;
         app.tick_wheel(0.016);
         assert_eq!(app.net.wheel.lending.peer(), None);
         assert!(app.player.as_ref().unwrap().wheel.afar.is_none());
@@ -108,7 +107,48 @@ fn an_offer_from_a_bus_we_are_not_in_is_refused() {
     lent(|app, _| {
         app.wheel_word(3, Word::Offer, 9);
         assert_eq!(app.net.wheel.borrowing.asked_by(), None);
-        assert_eq!(app.wheel_lines(3, false), []);
-        assert_eq!(app.wheel_lines(DRIVER, true).len(), 1, "to take it back");
+        assert_eq!(app.net.wheel.lines(3, false), []);
+        assert_eq!(
+            app.net.wheel.lines(DRIVER, true).len(),
+            1,
+            "to take it back"
+        );
+    })
+}
+
+#[test]
+fn a_switch_the_driver_holds_with_the_mouse_goes_up_when_the_bus_is_taken_back() {
+    lent(|app, n| {
+        let mut knob = crate::spawn::cabin_input_tests::player();
+        knob.pressed_mesh = None;
+        knob.uid = app.player.as_ref().unwrap().uid;
+        app.player = Some(knob);
+        app.wheel_word(DRIVER, Word::Yes, n);
+        let sent = [("@m0 knob", true), ("@d0.0 10.0", false)];
+        let events = sent.map(|(name, down)| Event {
+            down,
+            name: name.into(),
+        });
+        drive(app, n, 1, 0.0, events.into());
+        app.tick_wheel(0.016);
+        let p = app.player.as_mut().unwrap();
+        assert_eq!(p.pressed_mesh, Some(0));
+        p.settle_click();
+        p.drag_from_afar();
+        assert!((p.vehicle.var("value").unwrap() - 0.5).abs() < 1e-5);
+        app.wheel_do("back", DRIVER);
+        let p = app.player.as_ref().unwrap();
+        assert!(p.pressed_mesh.is_none());
+        assert_eq!(p.vehicle.var("releases"), Some(1.0));
+    })
+}
+
+#[test]
+fn a_click_without_a_bus_to_drive_holds_nothing() {
+    lent(|app, _| {
+        app.input.dragging = true;
+        app.click_afar(true);
+        assert!(!app.input.dragging);
+        assert!(!app.notch_afar(1.0));
     })
 }
