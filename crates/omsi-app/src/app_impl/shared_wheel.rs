@@ -36,6 +36,17 @@ impl App {
         };
         self.wheel_news(news);
         self.work_shared_wheel();
+        let me = self.net.lan.as_ref().map_or(0, |l| l.my_id);
+        let lent_to = self.net.wheel.lending.driver();
+        let guest = omsi_lan::walkers::guest(&self.net.remotes, me, lent_to);
+        if let (Some(w), Some(r), Some(scene)) = (
+            self.world.as_deref(),
+            self.renderer.as_ref(),
+            self.scene.as_mut(),
+        ) {
+            let guest = guest.zip(self.player.as_ref().map(|p| &p.vehicle));
+            self.gfx.sim_view.lan.seat_guest(w, r, scene, guest);
+        }
     }
 
     /// The bus as it is driven from the next step on.

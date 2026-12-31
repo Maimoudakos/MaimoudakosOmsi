@@ -7,6 +7,7 @@
 use crate::lan::{LanGame, RemoteEvent, RemoteVehicle};
 use crate::scene::{self, World};
 use glam::DVec3;
+use omsi_lan::walkers::AtWheel;
 use omsi_render::{Renderer, Scene};
 use std::sync::Arc;
 
@@ -31,7 +32,7 @@ struct RemoteView {
     /// The figure (`Pose::figure`) the driver was made for: made again when another comes.
     /// (Made once, it kept the figure guessed before their INFO named theirs - one of the
     /// map's drivers -, and on foot they were a passenger picked by their id.)
-    driver_for: Option<String>,
+    driver_for: Option<(u32, String)>,
     /// Their driver waves (`Pose::waving`).
     waving: bool,
 }
@@ -47,6 +48,19 @@ pub(crate) struct LanView {
     budget: omsi_lan::others::Budget,
     pub(crate) fps: f32,
     pub(crate) others_detail: bool,
+    /// The player at the wheel of our own bus, sitting there in our figure's place, and who
+    /// they are.
+    pub(crate) guest: Option<crate::driver::DriverFigure>,
+    guest_for: Option<AtWheel>,
+}
+
+/// The figure `told` for a player, unless it is a character not on this computer or not read
+/// yet: the map's driver then.
+fn figure_here(told: &str) -> &str {
+    match crate::driver::character::id_of(told) {
+        Some(id) if crate::driver::character::get(id).is_none() => "",
+        _ => told,
+    }
 }
 
 impl LanView {
@@ -59,6 +73,7 @@ impl LanView {
         audio: Option<&omsi_audio::AudioEngine>,
     ) {
         self.stop_freetex();
+        self.seat_guest(world, renderer, scene, None);
         for (_, remote) in self.remotes.drain() {
             release(renderer, scene, world, audio, remote);
         }
@@ -70,11 +85,39 @@ impl LanView {
         self.budget.struggling()
     }
 
+    /// Who drives our own bus `v` for us: their figure sits at its wheel. None: we do.
+    pub(crate) fn seat_guest(
+        &mut self,
+        w: &World,
+        r: &Renderer,
+        scene: &mut Scene,
+        who: Option<(AtWheel, &omsi_sim::VehicleInstance)>,
+    ) {
+        let who = who.map(|(mut a, v)| {
+            a.figure = figure_here(&a.figure).to_string();
+            a.waving = false;
+            (a, v)
+        });
+        if self.guest_for.as_ref() == who.as_ref().map(|a| &a.0) {
+            return;
+        }
+        if let Some(d) = self.guest.take() {
+            d.release(r, scene);
+        }
+        self.guest = who.as_ref().and_then(|(a, v)| {
+            let hum = omsi_net::human_path(&a.figure);
+            let pick = 1000 + a.who as u64;
+            crate::driver::DriverFigure::new_named(w, r, scene, *v, hum.as_deref(), pick)
+        });
+        self.guest_for = who.map(|a| a.0);
+    }
+
     /// The figure player `id` is drawn as: the one at their wheel, which their avatar on
     /// foot wears too (`sync_remote_walkers`).
     pub(crate) fn figure_type(&self, id: u32) -> Option<Arc<omsi_sim::human::HumanType>> {
         self.remotes
             .get(&id)
+            .filter(|v| v.driver_for.as_ref().is_some_and(|f| f.0 == id))
             .and_then(|v| v.driver.as_ref())
             .map(|d| d.human_type())
     }
@@ -164,6 +207,7 @@ pub(crate) fn apply_lan(
     // draw them like AI traffic
     let struggling = view.budget.step(view.fps);
     let enabled = view.others_detail;
+    let at_wheels = omsi_lan::walkers::at_wheels(game, frame.at_wheel_of);
     for (id, rv) in game.remotes.iter_mut() {
         let Some(v) = view.remotes.get_mut(id) else {
             continue;
@@ -187,19 +231,21 @@ pub(crate) fn apply_lan(
             }
         }
         v.reduced = reduced;
-        // (their character, not on this computer or not read yet: the map's driver)
-        let figure = match crate::driver::character::id_of(&rv.last.figure) {
-            Some(id) if crate::driver::character::get(id).is_none() => "",
-            _ => rv.last.figure.as_str(),
+        // (another player may drive it for them)
+        let guest = at_wheels.iter().find(|a| a.owner == *id);
+        let (who, told, waving) = match guest {
+            Some(a) => (a.who, &a.figure, a.waving),
+            None => (*id, &rv.last.figure, rv.last.waving),
         };
+        let figure = figure_here(told);
         if !reduced
-            && v.driver_for.as_deref() != Some(figure)
+            && (v.driver_for.as_ref()).is_none_or(|f| f.0 != who || f.1 != figure)
             && !rv.stand_in
             && !omsi_net::is_parked(*id)
         {
             // (#2538) Allocate a new driver figure only when the figure identity changes,
             // reusing the retained figure across detail transitions.
-            v.driver_for = Some(figure.to_string());
+            v.driver_for = Some((who, figure.to_string()));
             if let Some(d) = v.driver.take() {
                 d.release(r, scene);
             }
@@ -210,13 +256,13 @@ pub(crate) fn apply_lan(
                 scene,
                 rv.vehicle(),
                 omsi_net::human_path(figure).as_deref(),
-                1000 + *id as u64,
+                1000 + who as u64,
             );
         }
         if !reduced {
-            let waved = std::mem::replace(&mut v.waving, rv.last.waving);
+            let waved = std::mem::replace(&mut v.waving, waving);
             if let Some(d) = v.driver.as_mut() {
-                if rv.last.waving && !waved {
+                if waving && !waved {
                     d.wave(0.0, 0, 0.0);
                 }
                 d.update(
@@ -225,7 +271,7 @@ pub(crate) fn apply_lan(
                     rv.vehicle(),
                     &v.render,
                     dt.max(1.0 / 120.0),
-                    rv.last.walker.is_none(),
+                    guest.is_some() || rv.last.walker.is_none(),
                     // (from their seat only the mirrors show them)
                     inside && frame.at_wheel_of == Some(*id),
                 );

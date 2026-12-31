@@ -55,7 +55,10 @@ pub(crate) fn remote_walkers(cx: &mut OnFootCx, dt: f32) {
     let my_id = cx.net.lan.as_ref().map(|l| l.my_id).unwrap_or(0);
     let mut now = Vec::new();
     for (id, wk, figure, at_wheel) in walkers {
-        let Some(wk) = wk else { continue };
+        // (at the wheel of somebody's bus they sit as its driver: `view_sync::lan`)
+        let Some(wk) = wk.filter(|w| w.at_wheel_of().is_none()) else {
+            continue;
+        };
         let glide = (cx.net.walker_glides)
             .entry(id)
             .or_insert_with(|| omsi_lan::walkers::Glide::new(&wk));

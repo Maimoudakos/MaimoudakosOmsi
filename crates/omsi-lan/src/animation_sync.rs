@@ -54,10 +54,18 @@ impl Animations {
             return false;
         }
         samples.push_back((t, value));
-        while samples.len() > 16 {
+        // (the bus we drive sends sixty a second: enough of them for the slower ones' delay)
+        while samples.len() > 40 {
             samples.pop_front();
         }
         true
+    }
+
+    /// The value has not changed up to this moment.
+    pub fn hold(&mut self, id: VarId, ms: u32) {
+        if let Some(&(_, value)) = self.samples.get(&id).and_then(|s| s.back()) {
+            self.push(id, ms, value);
+        }
     }
 
     /// Stay within received states: do not guess beyond an endpoint (a door may stop

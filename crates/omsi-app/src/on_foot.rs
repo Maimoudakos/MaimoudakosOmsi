@@ -1395,6 +1395,17 @@ impl App {
             }),
             _ => None,
         };
+        // (they see us in the driver's seat of the bus we drive, wherever we stand in it)
+        let wheel = self.net.wheel.borrowing.owner();
+        let aboard = aboard.map(|a| omsi_net::Aboard {
+            seat: if wheel == Some(a.owner) {
+                Some(omsi_net::DRIVER_SEAT)
+            } else {
+                a.seat
+            },
+            ..a
+        });
+        let driving = aboard.is_some_and(|a| a.seat == Some(omsi_net::DRIVER_SEAT));
         // (the way it goes, which is not where the body faces when it steps sideways)
         let course = if f.vel.length() > 0.05 {
             f.vel.x.atan2(f.vel.y).to_degrees() as f32
@@ -1427,9 +1438,9 @@ impl App {
             heading: f.heading as f32,
             speed: f.vel.length() as f32,
             course,
-            seated: f.seat.is_some() || in_traffic,
+            seated: f.seat.is_some() || in_traffic || driving,
             aboard,
-            crouch: f.kneel && f.seat.is_none(),
+            crouch: f.kneel && f.seat.is_none() && !driving,
             lift: f.lift as f32,
         })
     }

@@ -26,6 +26,42 @@ pub struct Glide {
     local: Vec3,
 }
 
+/// Another player than its owner at the wheel of a bus.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AtWheel {
+    /// Whose bus it is.
+    pub owner: u32,
+    /// Who drives it (0: we do), as which figure.
+    pub who: u32,
+    pub figure: String,
+    pub waving: bool,
+}
+
+/// Everybody who drives another player's bus; `ours`: whose we drive.
+pub fn at_wheels(game: &crate::game::LanGame, ours: Option<u32>) -> Vec<AtWheel> {
+    let we = ours.map(|owner| AtWheel {
+        owner,
+        who: 0,
+        figure: game.my_figure.clone(),
+        waving: false,
+    });
+    let they = game.remotes.iter().filter_map(|(id, r)| {
+        Some(AtWheel {
+            owner: r.last.walker?.at_wheel_of()?,
+            who: *id,
+            figure: r.last.figure.clone(),
+            waving: r.last.waving,
+        })
+    });
+    we.into_iter().chain(they).collect()
+}
+
+/// The one we (player `me`) lent our wheel to, once they sit at it.
+pub fn guest(game: &crate::game::LanGame, me: u32, lent_to: Option<u32>) -> Option<AtWheel> {
+    let sits = |a: &AtWheel| a.owner == me && Some(a.who) == lent_to;
+    lent_to.and_then(|_| at_wheels(game, None).into_iter().find(sits))
+}
+
 fn ground(w: &Walker) -> DVec3 {
     DVec3::new(w.x, w.y, w.z - w.lift as f64)
 }
