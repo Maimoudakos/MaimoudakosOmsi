@@ -47,7 +47,10 @@ fn the_keys_of_one_player_work_the_other_ones_bus_and_not_their_own() {
     let there = other.vehicle.physics.controls;
     assert!(there.throttle > 0.5 && there.brake == 0.0, "{there:?}");
     assert_eq!(var(&other, "horn"), 1.0);
-    assert!(var(&other, "notch") >= 59.0, "a held pedal is told every frame");
+    assert!(
+        var(&other, "notch") >= 59.0,
+        "a held pedal is told every frame"
+    );
     let here = own.vehicle.physics.controls;
     assert!(here.throttle == 0.0 && here.brake == 1.0, "{here:?}");
     assert_eq!((var(&own, "horn"), var(&own, "notch")), (0.0, 0.0));

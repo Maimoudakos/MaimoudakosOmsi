@@ -307,3 +307,11 @@ pub fn notice(news: News, ours: bool) -> (u32, &'static str) {
         News::Refused(id) => (id, "{name} does not want to drive your bus"),
     }
 }
+
+/// A number for a switch among the keys' scan codes, which are positive.
+pub fn afar_key(name: &str) -> i32 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    name.hash(&mut h);
+    h.finish() as i32 | i32::MIN
+}

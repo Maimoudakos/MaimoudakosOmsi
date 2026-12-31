@@ -244,9 +244,9 @@ pub(super) fn humans(cx: HumansCx, dt: f32) {
         let driven = (cx.player.player.as_ref()).is_some_and(|p| p.wheel.afar.is_some());
         h.driver_away = !driven
             && cx.people.on_foot.as_ref().is_some_and(|f| {
-            let own = Some(crate::humans::BusId::Player);
-            f.seat.map(|s| s.0) != own && f.inside.map(|i| i.0) != own
-        });
+                let own = Some(crate::humans::BusId::Player);
+                f.seat.map(|s| s.0) != own && f.inside.map(|i| i.0) != own
+            });
         // (OMSI's `AIPassFactor`, the passengers setting in per cent)
         steps::humans_by_hour(
             h,

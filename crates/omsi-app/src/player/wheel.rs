@@ -35,14 +35,6 @@ impl Player {
     }
 }
 
-/// A number for a switch among the keys' scan codes, which are positive.
-fn afar_key(name: &str) -> i32 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    name.hash(&mut h);
-    h.finish() as i32 | i32::MIN
-}
-
 #[cfg(test)]
 #[path = "wheel_tests.rs"]
 mod tests;
