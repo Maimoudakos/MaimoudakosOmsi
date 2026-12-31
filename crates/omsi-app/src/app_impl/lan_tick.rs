@@ -30,7 +30,7 @@ impl App {
                 p.vehicle.host.capture_sound_triggers = false;
                 p.vehicle.host.network_sound_triggers.clear();
             }
-            return;
+            return self.tick_wheel(dt);
         };
         if lan.role == omsi_net::Role::Client {
             lan.set_parked_drawn(crate::on_foot::parked_drawn(
@@ -272,6 +272,7 @@ impl App {
         for (from, text) in cmds {
             self.lan_command(from, &text);
         }
+        self.tick_wheel(dt);
         let players = |l: &omsi_net::LanSession| l.peers().any(|p| !omsi_net::is_parked(p.pose.id));
         if self.net.remotes.collisions.take_began() && self.net.lan.as_ref().is_some_and(players) {
             self.service_msg = Some(("Collisions with other players are on".into(), 4.0));
@@ -516,6 +517,7 @@ impl App {
                     }
                 }
             },
+            Command::Drive(word, n) => self.wheel_word(from, word, n),
             // what the session allows of voice chat: asked of the host, told by it
             Command::SpeedLimitAsked => {
                 if let Some(l) = self

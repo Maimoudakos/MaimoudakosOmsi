@@ -7,7 +7,7 @@ mod join_queue;
 mod parked;
 mod passenger_returns;
 
-fn pose(x: f64) -> Pose {
+pub(crate) fn pose(x: f64) -> Pose {
     Pose {
         name: "p".into(),
         bus: "Vehicles/x.bus".into(),
@@ -31,7 +31,7 @@ fn pose(x: f64) -> Pose {
     }
 }
 
-fn world(map: &str) -> WorldInfo {
+pub(crate) fn world(map: &str) -> WorldInfo {
     WorldInfo {
         map: map.into(),
         date: "1989-05-30".into(),

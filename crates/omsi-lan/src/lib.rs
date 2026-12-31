@@ -13,6 +13,7 @@ pub mod admin;
 pub mod bans;
 pub mod commands;
 pub mod config;
+pub mod control;
 pub mod coupled;
 pub mod crew;
 pub mod door_requests;

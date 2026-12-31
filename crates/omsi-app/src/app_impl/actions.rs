@@ -58,6 +58,9 @@ impl App {
         let Some(p) = self.player.as_mut() else {
             return;
         };
+        if p.wheel.sent_tap(crate::player::wheel::SERVICE) {
+            return;
+        }
         let mut msg = p.start_up();
         if let Some(d) = self.session.duty.as_ref() {
             let (trip, stop) = d.trip_for_ibis();
@@ -639,6 +642,10 @@ impl App {
         let Some(p) = self.player.as_mut() else {
             return false;
         };
+        use crate::player::wheel::{GEAR_DOWN, GEAR_UP};
+        if p.wheel.sent_tap(if up { GEAR_UP } else { GEAR_DOWN }) {
+            return true;
+        }
         // a gear lever with a trigger per gate (`kw_s_1`..`kw_s_10`, `kw_s_N`, `kw_s_R`: the
         // LiAZ MKPP - its `kw_s_plus` never fires, the script's condition is broken): the
         // next gate from the gear engaged, with the clutch down as the gates want it

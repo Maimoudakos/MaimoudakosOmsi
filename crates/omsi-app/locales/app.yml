@@ -11426,3 +11426,25 @@ _version: 2
   en: "The server has your bus ({name}): the others see it once an admin there approves it"
 "An admin of this server refused your bus ({name}): the others see another one in its place":
   en: "An admin of this server refused your bus ({name}): the others see another one in its place"
+"Let them drive my bus":
+  en: "Let them drive my bus"
+"Take the wheel of my bus back":
+  en: "Take the wheel of my bus back"
+"Drive their bus":
+  en: "Drive their bus"
+"Give their bus back":
+  en: "Give their bus back"
+"{name} drives your bus now. Your brake still works.":
+  en: "{name} drives your bus now. Your brake still works."
+"{name} lets you drive their bus: answer in the player list (game menu)":
+  en: "{name} lets you drive their bus: answer in the player list (game menu)"
+"You drive the bus of {name} now":
+  en: "You drive the bus of {name} now"
+"The connection to {name} is lost: the bus brakes":
+  en: "The connection to {name} is lost: the bus brakes"
+"Your bus is yours again: press a pedal to drive on":
+  en: "Your bus is yours again: press a pedal to drive on"
+"You no longer drive the bus of {name}":
+  en: "You no longer drive the bus of {name}"
+"{name} does not want to drive your bus":
+  en: "{name} does not want to drive your bus"

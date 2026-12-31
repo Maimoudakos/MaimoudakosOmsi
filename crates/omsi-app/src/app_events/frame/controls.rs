@@ -557,6 +557,7 @@ impl App {
                     } else if let Some(p) = self
                         .player
                         .as_mut()
+                        .filter(|p| !p.wheel.away())
                         .filter(|p| p.vehicle.ty.program.trigger(&name).is_some())
                     {
                         p.vehicle.trigger(&name);
@@ -571,7 +572,7 @@ impl App {
             p.axes.pedal_hold = self.settings.brake_hold;
             p.axes.pedal_speed = self.settings.key_pedal_speed;
             // (out of the seat the triggers and pedals do not drive the bus left behind)
-            let analog = if self.session.on_foot.is_some() {
+            let analog = if self.session.on_foot.is_some() && !p.wheel.away() {
                 Default::default()
             } else {
                 analog

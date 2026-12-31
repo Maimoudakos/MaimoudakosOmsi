@@ -270,6 +270,13 @@ pub(crate) fn items(app: &App, kind: &ListKind) -> Vec<(String, String)> {
                     });
                 }
             }
+            let aboard = app.net.lan.as_ref().is_some_and(|l| {
+                let bus = app.player.as_ref().map(|p| &p.vehicle);
+                omsi_lan::passenger::aboard_inside(l, p.id, bus)
+            });
+            for (text, does) in app.wheel_lines(p.id, aboard) {
+                out.push((tr(text), format!("wheel {does} {}", t.tag())));
+            }
             // (an admin's: silencing a player's voice for the whole session, or taking them away)
             let acts = rights.is_some()
                 && !(rights == Some(Role::Moderator) && p.admin == Some(Role::Admin));
@@ -491,6 +498,12 @@ pub(crate) fn run(app: &mut App, kind: &ListKind, action: &str) -> Option<ListKi
                 .to_string(),
                 3.0,
             ));
+            Some(ListKind::PlayerPage(t))
+        }
+        "wheel" => {
+            let (what, tag) = arg.split_once(' ')?;
+            let t = Target::parse_tag(tag)?;
+            app.wheel_do(what, t.id);
             Some(ListKind::PlayerPage(t))
         }
         // (the administration's own line, checked once more where it is done)

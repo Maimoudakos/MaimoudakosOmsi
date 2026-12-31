@@ -651,6 +651,7 @@ impl App {
                         | KeyCode::ArrowDown
                 );
             if let Some(scan) = keys::dik_code(code).filter(|_| !ours && !flying && !mirror_aim) {
+                let other = self.player.as_ref().is_some_and(|p| p.wheel.away());
                 // (a Shift, Ctrl or Alt key is also OMSI's "both sides" code: the stock file has
                 // the quick menu on "Alt (both)"; a tap of one opens it, see `alt_tap`, #2392)
                 // (every [game] action the key has, as all of a bus key's do: two on one key
@@ -662,6 +663,8 @@ impl App {
                             && !(keys::both_code(code).is_some()
                                 && b.action.eq_ignore_ascii_case("open_menue"))
                             && !(plain_arrow && b.action.starts_with("view_interiorcam_"))
+                            // (the views are our own bus's)
+                            && !(other && b.action.starts_with("view_"))
                     }));
                 // (a key bound in [game] and in [vehicles] does both, as in Omsi.exe: the
                 // parking brake put on Space, the stock view_reset_all_directions key,

@@ -30,6 +30,8 @@ impl Player {
         }
         // The frame has now seen any flag a key pressed this frame set, with a real Timegap.
         self.pending_trigger_frames.clear();
+        // (they are this bus's, whichever its player drives by now)
+        let lent = self.wheel.aside(None);
         for release in std::mem::take(&mut self.queued_trigger_releases) {
             match release {
                 QueuedTriggerRelease::Action(name) => {
@@ -44,6 +46,7 @@ impl Player {
                 QueuedTriggerRelease::HighBeamFlash => self.high_beam_flash(false),
             };
         }
+        self.wheel.aside(lent);
     }
 
     /// The wipers one step on, and off after the fastest: on some buses `kw_wipermode_up`

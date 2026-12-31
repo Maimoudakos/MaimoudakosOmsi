@@ -1,5 +1,6 @@
 //! The bus's doors: which keys open which leaves, and the triggers the scripts' doors answer.
 
+use super::{Player, QueuedTriggerRelease};
 pub(crate) use omsi_sim::door_keys::{door_keys, door_trigger_target, trigger_leaves};
 
 /// Which triggers of a door key's group to fire so that its leaves end up together: when
@@ -241,4 +242,126 @@ fn all_doors_avoids_a_second_toggle_but_keeps_a_needed_button() {
     p.vehicle.set_var("doorTarget_67", 1.);
     assert!(p.door_key(0).iter().any(|t| t == "bus_doorfront23"));
     assert_eq!(p.vehicle.var("doorTarget_67"), Some(0.));
+}
+
+impl Player {
+    /// Door key `n` (1 = the front door; 0 = all of them): the triggers fired. All the doors
+    /// close the ones open when any is (leaving the others as they are) and else open them
+    /// all; the door release switch (`bus_dooraft` of the Berlin buses) is not a door then.
+    pub(crate) fn door_key(&mut self, n: usize) -> Vec<String> {
+        if self.wheel.away() {
+            let name = match n {
+                0 => "doors_all".to_string(),
+                n => format!("door_{n}"),
+            };
+            self.wheel.sent(&name, true);
+            return vec![name];
+        }
+        let groups = &self.door_groups;
+        let fire: Vec<String> = if n == 0 {
+            let doors: Vec<&Vec<String>> = groups
+                .iter()
+                .filter(|g| !(g.len() == 1 && g[0] == "bus_dooraft"))
+                .collect();
+            let is_open = |v: &mut omsi_sim::VehicleInstance, g: &Vec<String>| {
+                g.iter().any(|t| match t.split_once('|') {
+                    Some((open, _)) => trigger_leaves(&v.ty.program, open)
+                        .iter()
+                        .any(|l| v.var(l).is_some_and(|x| x > 0.5)),
+                    None => door_trigger_open(v, t) == Some(true),
+                })
+            };
+            let open: Vec<bool> = doors
+                .iter()
+                .map(|g| is_open(&mut self.vehicle, g))
+                .collect();
+            let any_open = open.iter().any(|o| *o);
+            let mut fire = Vec::new();
+            for (g, o) in doors.iter().zip(&open) {
+                if !any_open || *o {
+                    fire.extend(door_group_to_fire(&mut self.vehicle, g));
+                }
+            }
+            remove_redundant_buttons(&mut self.vehicle, &mut fire);
+            fire
+        } else {
+            let Some(group) = groups.get(n - 1) else {
+                return Vec::new();
+            };
+            let fire = door_group_to_fire(&mut self.vehicle, group);
+            // the automatic rear doors of the stock Berlin buses (SD, NL): the key is their
+            // release, and switched off with the doors open it shuts them now rather than
+            // when the last request has lapsed ("why can I not close the rear doors at all?")
+            if group.len() == 1 && group[0] == "bus_dooraft" {
+                let v = &mut self.vehicle;
+                let release_on = v.var("bremse_halte_sw").is_some_and(|x| x > 0.5);
+                let open = v.var("doorTarget_23").is_some_and(|x| x > 0.5);
+                if release_on && open && v.var("doorAftLastOpen").is_some() {
+                    v.set_var("haltewunsch", 0.0);
+                    v.set_var("doorAftLastOpen", 1000.0);
+                }
+            }
+            fire
+        };
+        log::info!(
+            "door key {}: {}",
+            if n == 0 {
+                "all".to_string()
+            } else {
+                n.to_string()
+            },
+            fire.join(" + ")
+        );
+        for name in &fire {
+            self.vehicle.trigger(name);
+            self.mark_momentary_trigger(name);
+        }
+        fire
+    }
+
+    /// `doors_release`: the bus's door release (`VehicleInstance::door_release_trigger`); the triggers fired.
+    pub(crate) fn door_release(&mut self) -> Vec<String> {
+        if self.wheel.sent("doors_release", true) {
+            return vec!["doors_release".into()];
+        }
+        let fired: Vec<String> = self
+            .vehicle
+            .door_release_trigger()
+            .map(str::to_string)
+            .into_iter()
+            .collect();
+        log::info!(
+            "door release: {}",
+            fired.first().map_or("none on this bus", |s| s.as_str())
+        );
+        for name in &fired {
+            self.vehicle.trigger(name);
+            self.mark_momentary_trigger(name);
+        }
+        fired
+    }
+
+    /// A door key let go: the `_off` of the triggers it fired (the push buttons of the
+    /// automatic doors are held between the two).
+    pub(crate) fn door_key_off(&mut self, fired: &[String]) {
+        // Consume every released name, not just the first: several doors can be let go at once.
+        let mut tapped: Vec<String> = Vec::new();
+        for name in fired {
+            if self.wheel.sent(name, false) {
+                continue;
+            }
+            if self.take_momentary_frame_marker(name) {
+                tapped.push(name.clone());
+            } else {
+                let off = format!("{name}_off");
+                if self.vehicle.ty.program.trigger(&off).is_some() {
+                    self.vehicle.trigger(&off);
+                }
+            }
+        }
+        if !tapped.is_empty() {
+            self.queued_trigger_releases
+                .push(QueuedTriggerRelease::Door(tapped));
+        }
+    }
 }

@@ -16,6 +16,8 @@ pub enum Command {
     /// From any player, since every player drives a bus of their own; `crew` is the driver's,
     /// not the host's.
     Crew(Option<u32>),
+    /// The wheel of a bus lent, taken or given back (`control`); from any player, as `crew` is.
+    Drive(crate::control::Word, u32),
     /// A game asks the host what the session allows of voice chat.
     VoiceAsked,
     /// A player asks the host for the optional RP speed limit.
@@ -119,6 +121,9 @@ impl Command {
                     .filter(|id| *id != 0 && *id != from)
                     .map(|id| Command::Crew(Some(id))),
             };
+        }
+        if let Some((word, n)) = crate::control::parse(text) {
+            return Some(Command::Drive(word, n));
         }
         if text == "speed-limit?" {
             return Some(Command::SpeedLimitAsked);

@@ -19,6 +19,7 @@ mod part_sounds;
 mod picking;
 mod rp_speed_limit;
 mod switches;
+pub(crate) mod wheel;
 
 pub(crate) use cameras::*;
 pub(crate) use doors::*;
@@ -270,6 +271,8 @@ pub(crate) struct Player {
     pub(crate) held_keys: hashbrown::HashMap<i32, Vec<String>>,
     /// The held ones of them that are told every frame (see [`HeldRepeat`]).
     pub(crate) held_repeat: HeldRepeat,
+    /// Another player at the wheel of this bus, or this one at theirs.
+    pub(crate) wheel: wheel::Wheel,
     /// The held pedal and wheel keys told every frame (see [`engine_key::EngineRepeat`]).
     pub(crate) engine_repeat: engine_key::EngineRepeat,
     /// Where the driver's head is thrown by the bus's accelerations (vehicle frame, m):
@@ -454,91 +457,6 @@ pub(crate) enum QueuedTriggerRelease {
 }
 
 impl Player {
-    /// Door key `n` (1 = the front door; 0 = all of them): the triggers fired. All the doors
-    /// close the ones open when any is (leaving the others as they are) and else open them
-    /// all; the door release switch (`bus_dooraft` of the Berlin buses) is not a door then.
-    pub(crate) fn door_key(&mut self, n: usize) -> Vec<String> {
-        let groups = &self.door_groups;
-        let fire: Vec<String> = if n == 0 {
-            let doors: Vec<&Vec<String>> = groups
-                .iter()
-                .filter(|g| !(g.len() == 1 && g[0] == "bus_dooraft"))
-                .collect();
-            let is_open = |v: &mut omsi_sim::VehicleInstance, g: &Vec<String>| {
-                g.iter().any(|t| match t.split_once('|') {
-                    Some((open, _)) => trigger_leaves(&v.ty.program, open)
-                        .iter()
-                        .any(|l| v.var(l).is_some_and(|x| x > 0.5)),
-                    None => door_trigger_open(v, t) == Some(true),
-                })
-            };
-            let open: Vec<bool> = doors
-                .iter()
-                .map(|g| is_open(&mut self.vehicle, g))
-                .collect();
-            let any_open = open.iter().any(|o| *o);
-            let mut fire = Vec::new();
-            for (g, o) in doors.iter().zip(&open) {
-                if !any_open || *o {
-                    fire.extend(door_group_to_fire(&mut self.vehicle, g));
-                }
-            }
-            remove_redundant_buttons(&mut self.vehicle, &mut fire);
-            fire
-        } else {
-            let Some(group) = groups.get(n - 1) else {
-                return Vec::new();
-            };
-            let fire = door_group_to_fire(&mut self.vehicle, group);
-            // the automatic rear doors of the stock Berlin buses (SD, NL): the key is their
-            // release, and switched off with the doors open it shuts them now rather than
-            // when the last request has lapsed ("why can I not close the rear doors at all?")
-            if group.len() == 1 && group[0] == "bus_dooraft" {
-                let v = &mut self.vehicle;
-                let release_on = v.var("bremse_halte_sw").is_some_and(|x| x > 0.5);
-                let open = v.var("doorTarget_23").is_some_and(|x| x > 0.5);
-                if release_on && open && v.var("doorAftLastOpen").is_some() {
-                    v.set_var("haltewunsch", 0.0);
-                    v.set_var("doorAftLastOpen", 1000.0);
-                }
-            }
-            fire
-        };
-        log::info!(
-            "door key {}: {}",
-            if n == 0 {
-                "all".to_string()
-            } else {
-                n.to_string()
-            },
-            fire.join(" + ")
-        );
-        for name in &fire {
-            self.vehicle.trigger(name);
-            self.mark_momentary_trigger(name);
-        }
-        fire
-    }
-
-    /// `doors_release`: the bus's door release (`VehicleInstance::door_release_trigger`); the triggers fired.
-    pub(crate) fn door_release(&mut self) -> Vec<String> {
-        let fired: Vec<String> = self
-            .vehicle
-            .door_release_trigger()
-            .map(str::to_string)
-            .into_iter()
-            .collect();
-        log::info!(
-            "door release: {}",
-            fired.first().map_or("none on this bus", |s| s.as_str())
-        );
-        for name in &fired {
-            self.vehicle.trigger(name);
-            self.mark_momentary_trigger(name);
-        }
-        fired
-    }
-
     /// A trigger with a matching `_off` is a momentary button whose `{frame}` script turns the
     /// press into an action. Remember it until the next real frame, so a release in the same
     /// frame can let that script see the flag first (#3905).
@@ -587,28 +505,15 @@ impl Player {
         }
     }
 
-    /// A door key let go: the `_off` of the triggers it fired (the push buttons of the
-    /// automatic doors are held between the two).
-    pub(crate) fn door_key_off(&mut self, fired: &[String]) {
-        // Consume every released name, not just the first: several doors can be let go at once.
-        let mut tapped: Vec<String> = Vec::new();
-        for name in fired {
-            if self.take_momentary_frame_marker(name) {
-                tapped.push(name.clone());
-            } else {
-                let off = format!("{name}_off");
-                if self.vehicle.ty.program.trigger(&off).is_some() {
-                    self.vehicle.trigger(&off);
-                }
-            }
-        }
-        if !tapped.is_empty() {
-            self.queued_trigger_releases
-                .push(QueuedTriggerRelease::Door(tapped));
-        }
-    }
-
     pub(crate) fn toggle_indicator(&mut self, want: u8) {
+        if self.wheel.away() {
+            self.wheel.sent_tap(match want {
+                1 => "blinker_left_toggle",
+                2 => "blinker_right_toggle",
+                _ => "blinker_warn_toggle",
+            });
+            return;
+        }
         let lever = indicator_lever(|n| self.vehicle.var(n));
         let action = indicator_toggle_action(&mut self.blinker_key_state, lever, want);
         self.action(action, true);
@@ -625,6 +530,9 @@ impl Player {
     }
 
     pub(crate) fn action(&mut self, name: &str, pressed: bool) -> bool {
+        if self.wheel.sent(name, pressed) {
+            return true;
+        }
         if pressed {
             log::info!("action: {name}");
             self.vehicle.host.count_horn(name);
@@ -815,6 +723,9 @@ impl Player {
     /// pressed, and taken back when it moved the model's `[interiorlight]` lamps the
     /// wrong way (see [`Player::set_saloon_lights`]).
     pub(crate) fn toggle_saloon_lights(&mut self) -> String {
+        if self.wheel.sent_tap(wheel::SALOON) {
+            return String::new();
+        }
         let on = self.saloon_lamps_lit() == 0;
         let done = self.set_saloon_lights(on);
         log::info!(
@@ -1376,13 +1287,16 @@ impl Player {
         self.tick_auto_drag(dt);
         // (the script's trigger only, as Omsi.exe calls it: no alias, no log line a frame)
         for name in self.held_repeat.due() {
-            if self.vehicle.ty.program.trigger(&name).is_some() {
+            if !self.wheel.away() && self.vehicle.ty.program.trigger(&name).is_some() {
                 self.vehicle.trigger(&name);
             }
         }
         self.repeat_engine_keys();
         self.axes.speed_kmh = self.vehicle.physics.velocity_kmh();
         self.axes.lock_curvature = self.vehicle.ty.def.inv_min_turn_radius;
+        if let Some(steers) = self.wheel.steers() {
+            (self.axes.speed_kmh, self.axes.lock_curvature) = steers;
+        }
         self.axes.update(dt);
         let a = self.analog;
         // a throttle pedal takes off a brake the keys hold (`pedal_hold`), as the throttle
@@ -1396,10 +1310,22 @@ impl Player {
             .unwrap_or(self.axes.throttle)
             .max(self.axes.throttle);
         let brake = a.brake.unwrap_or(self.axes.brake).max(self.axes.brake);
+        // (the driver of this bus may be another player, and this one that of theirs)
+        let own = omsi_net::control::Axes {
+            throttle,
+            brake,
+            clutch: a.clutch.unwrap_or(self.axes.clutch).max(self.axes.clutch),
+            steering: (a.steering.filter(|s| analog_steers(*s, self.axes.steering)))
+                .unwrap_or(self.axes.steering),
+        };
+        let shared = self.wheel.away() || self.wheel.afar.is_some();
+        let (throttle, brake) = self.wheel.pedals(dt, own);
         let (throttle, brake) = self.cruise_pedals(dt, throttle, brake);
         // (the cruise control's pedals: the automated manual shifts up under it)
-        self.auto_clutch_bite(throttle);
-        self.tick_auto_shift(dt, throttle, brake);
+        if !self.wheel.away() {
+            self.auto_clutch_bite(throttle);
+            self.tick_auto_shift(dt, throttle, brake);
+        }
         let (throttle, brake) = rp_speed_limit::controls(
             f64::from(self.vehicle.physics.velocity_kmh()),
             omsi_lan::commands::speed_limit_kmh(),
@@ -1411,7 +1337,7 @@ impl Player {
         }
         // Use the same input arbitration for the controls and the cab animation.
         let analog_steering = a.steering.filter(|s| analog_steers(*s, self.axes.steering));
-        let mut wheel = if allow_physical_wheel {
+        let mut wheel = if allow_physical_wheel && !shared {
             analog_steering.and(a.physical_wheel)
         } else {
             None
@@ -1423,8 +1349,15 @@ impl Player {
             // (a wheel at rest does not hold against the keys)
             steering: analog_steering.unwrap_or(self.axes.steering),
         };
+        (controls.clutch, controls.steering) = if self.wheel.away() {
+            // (as it stands: its wheel where it was, its engine not stalled in gear)
+            let manual = self.vehicle.ty.program.manual_gearbox();
+            (f32::from(manual), self.vehicle.physics.controls.steering)
+        } else {
+            (self.wheel).rest(controls.clutch, controls.steering)
+        };
         // (a plugin that holds them: an autopilot, a driving school)
-        if let Some((h, left)) = self.plugin_hold.as_mut() {
+        if let Some((h, left)) = self.plugin_hold.as_mut().filter(|_| !shared) {
             controls.throttle = h.throttle.unwrap_or(controls.throttle);
             controls.brake = h.brake.unwrap_or(controls.brake);
             controls.clutch = h.clutch.unwrap_or(controls.clutch);

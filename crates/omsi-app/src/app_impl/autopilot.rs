@@ -100,7 +100,8 @@ impl App {
         let ramp_out = ramp > a.ramp_rest + 0.05;
         let p = &*p;
         let wheel = desk_wheel(&p.analog, self.input.mouse_drive, self.input.last_ctl_steer);
-        if self.session.on_foot.is_some() || driver_acts(p, wheel, a.wheel_at) {
+        let shared = p.wheel.afar.is_some() || p.wheel.away();
+        if self.session.on_foot.is_some() || shared || driver_acts(p, wheel, a.wheel_at) {
             return Err(OFF);
         }
         let (Some(d), Some(sch), Some(t), Some(w)) = (

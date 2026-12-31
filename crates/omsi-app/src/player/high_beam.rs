@@ -10,6 +10,9 @@ impl Player {
     /// The momentary full-beam flash (#2184): a tap waits for its frame; `_off` or a second press ends it.
     pub(crate) fn high_beam_flash(&mut self, pressed: bool) {
         const NAME: &str = "kw_fernlicht_toggle";
+        if self.wheel.sent(super::wheel::FLASH, pressed) {
+            return;
+        }
         if pressed {
             // A plain-toggle bus would turn the high beam off instead of flashing it.
             if self.high_beam_is_on() {

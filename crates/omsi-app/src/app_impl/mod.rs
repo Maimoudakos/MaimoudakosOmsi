@@ -37,6 +37,7 @@ pub(crate) mod road_closures;
 mod room_world;
 pub(crate) mod rooms;
 pub(crate) mod saves;
+pub(crate) mod shared_wheel;
 mod shell_link;
 mod vehicles;
 mod view;

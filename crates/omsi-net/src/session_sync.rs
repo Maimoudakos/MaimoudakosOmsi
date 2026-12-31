@@ -443,6 +443,7 @@ pub(super) fn session_bound(data: &[u8]) -> bool {
         [
             sounds::MAGIC,
             voice_net::MAGIC,
+            control::MAGIC,
             vars::VARS_MAGIC,
             var_schema::MAGIC,
             vars::CAR_VARS_MAGIC,
