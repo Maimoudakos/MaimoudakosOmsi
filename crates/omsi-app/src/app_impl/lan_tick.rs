@@ -67,12 +67,7 @@ impl App {
         let frame = lan::LanInput {
             listener: self.camera.as_ref().map(|c| c.position),
             muffled: self.cam.in_cab || self.net.inside_remote.is_some(),
-            riders: self
-                .session
-                .humans
-                .as_ref()
-                .map(|h| h.riding())
-                .unwrap_or(0),
+            riders: self.session.humans.as_ref().map_or(0, |h| h.riding()),
             clock: Some(&self.clock),
             tour: self
                 .session
