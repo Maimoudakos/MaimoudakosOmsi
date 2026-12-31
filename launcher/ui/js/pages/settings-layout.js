@@ -1,0 +1,98 @@
+const groups = {
+  graphics: [
+    ['display', 'Display', 'fullscreen fullscreen_resolution resolution vsync max_fps min_fps graphics_api sim_thread auto_lighten software_cursor colour_grade colour_saturation colour_contrast tone_mapping'],
+    ['quality', 'Quality', 'graphics @preset msaa upscaler @nvidia_dlss_install upscale_quality fsr_quality fsr_sharpness dlss_sharpness render_scale anisotropy detail_textures ground_bump led_glow led_mips'],
+    ['lighting', 'Lighting', 'ray_tracing shadow_size ssao shadows shadow_casters shadow_distance brightness night_brightness nightmap_glow shadow_blobs reflections road_glare traffic_headlights street_light light_shadows light_glow puddles'],
+    ['weather', 'Weather & effects', 'clouds enhanced_sky sun_glow cloud_quality cloud_shadows rain_quality tyre_dust driving_motion_blur* vehicle_smoke window_frost windy_trees moving_tree_shadows stars_twinkle detailed_trees road_snow'],
+    ['mirrors', 'Mirrors', 'mirror_*'],
+    ['resources', 'World & memory', '#World_&_memory view_distance force_minimum_loading max_obj_dist min_obj_size object_complexity video_memory texture_vram_saver texture_compression gpu_texture_compression @optimise'],
+    ['profiles', 'Profiles', '#Profiles @profiles'],
+  ],
+  driving: [
+    ['keyboard', 'Keyboard & mouse', '#Keyboard_&_mouse drive_keys steering_linear old_steering red_steer_spd blinker_cancel brake_hold key_pedal_speed auto_clutch auto_shift arrow_look_stays'],
+    ['mouse', 'Mouse', 'mouse_*'],
+    ['wheel', 'Wheel and pedals', '#Wheel_and_pedals wheel_* cab_wheel_rotation pedal_* momentary_gears arrows_switch_cams ctrl_background'],
+    ['gamepad', 'Gamepad', '#Gamepad pad_*'],
+    ['feedback', 'Force feedback', '#Force_feedback ff_*'],
+    ['touch', 'Touch controls', '#Touch_controls touch_*'],
+  ],
+  camera: [
+    ['view', "Driver's view", 'look_* right_stick_look hands_in_cab body_in_cab alt_view mirror_hud precision_zoom zoom_* flashlight_cursor'],
+    ['seat', 'Seat position', '#Seat_position seat_*'],
+    ['movement', 'A head at rest', '#A_head_at_rest head_idle* steer_look* head_movement driverview_smooth'],
+    ['outside', 'Outside views', 'camera_collision driver driver_character'],
+    ['tracking', 'Head tracking', '#Head_tracking #Rotation #Position head_tracking* tobii_edges'],
+    ['triple', 'Two or three screens', '#Two_or_three_screens triple_*'],
+    ['vr', 'Virtual reality', '#Virtual_reality vr*'],
+  ],
+  sound: [
+    ['volume', 'Volume', 'volume vol_* doppler ambient pax_voices'],
+    ['radio', 'Radio stations', 'milezero* radio_* @radio'],
+    ['voice', 'Voice chat in multiplayer', '#Voice_chat_in_multiplayer voice_*'],
+  ],
+  gameplay: [
+    ['passengers', 'Passengers', 'boarding standing_chance passenger_* character_models exact_fare pax_* auto_announce'],
+    ['traffic', 'Traffic', '#Traffic ai_* parked_buses_drawn'],
+    ['simulation', 'Simulation', 'maintenance autosave collision_* realistic_damage damage_* trip_prep_minutes use_real_* time_* metar_* get_up full_tank trip_summary'],
+  ],
+  general: [
+    ['appearance', 'Interface', '@theme @launcher_layout @launcher_size language machine_translation launcher_rest ui_* tooltips'],
+    ['hud', 'Information on screen', 'hud_style show_fps perf_overlay bench_log info_bar info_bar_detail hud_delay_box chat* name_tags photo_mode'],
+    ['notes', 'Messages on the screen', 'notes*'],
+    ['online', 'Online', 'discord_* disable_plugins ws_host_* remote_cockpit stream_overlay streamer_mode presence @crash_reports hardware_id @mod_sharing player_collisions lan_player_teleport'],
+    ['navigator', 'Navigator', '#Navigator navigator nav_* @corner'],
+    ['updates', 'Updates', 'update_* @version'],
+    ['support', 'Support & reset', '#Reset #Support @reset @support'],
+  ],
+};
+
+const defaults = { graphics: 'quality', driving: 'keyboard', camera: 'view', sound: 'volume', gameplay: 'passengers', general: 'appearance' };
+const customLabels = { profiles: 'Profiles', preset: 'Quality preset', optimise: 'Optimise for my PC', nvidia_dlss_install: 'NVIDIA DLSS runtime (optional)', theme: 'Launcher theme', launcher_layout: 'Launcher layout', launcher_size: 'Launcher size', corner: 'Corner', version: 'Updates', reset: 'Reset', support: 'Support', radio: 'Radio stations' };
+
+export const settingToken = (row) => typeof row.key === 'string' ? row.key : row.id ? '@' + row.id : row.type === 'section' ? '#' + row.title.replaceAll(' ', '_') : row.label || row.text;
+export const settingLabel = (row) => row.label || customLabels[row.id] || row.title || '';
+export const settingId = (tab, row) => tab.id + ':' + settingToken(row);
+export const isSettingVisible = (row, settings, platform, { onPhone = platform === 'android', inTauri = true } = {}) => {
+  if (row.id === 'launcher_layout' && onPhone) return false;
+  if (row.id === 'launcher_size' && !inTauri) return false;
+  return !row.when || row.when(settings, platform);
+};
+export const isSettingControl = (row) => !['section', 'note'].includes(row.type);
+
+export function settingsGroups(tab) {
+  const definitions = groups[tab.id];
+  if (!definitions) return tab.cols.map((col, i) => ({ id: String(i), label: col.title, rows: col.rows }));
+  const rules = definitions.map(([id, label, keys]) => ({ id, label, keys: keys.split(' '), rows: [] }));
+  for (const col of tab.cols) {
+    let previous = rules.find((rule) => rule.label === col.title) || rules.find((rule) => rule.id === defaults[tab.id]) || rules[0];
+    for (const row of col.rows) {
+      const token = settingToken(row);
+      let target = rules.find((rule) => rule.keys.some((key) => key.endsWith('*') ? token?.startsWith(key.slice(0, -1)) : token === key));
+      if (!target && row.type === 'button') {
+        if (row.controls === 1 || row.label === 'Reset wheel settings') target = rules.find((rule) => rule.id === 'wheel');
+        if (row.label === 'Reset the seat position') target = rules.find((rule) => rule.id === 'seat');
+        if (row.label === 'Reset head-tracking axes') target = rules.find((rule) => rule.id === 'tracking');
+        if (row.label === 'Change the VR keys') target = rules.find((rule) => rule.id === 'vr');
+      }
+      target ||= row.type === 'note' || row.type === 'section' ? previous : rules.find((rule) => rule.id === defaults[tab.id]) || rules[0];
+      target.rows.push(row);
+      previous = target;
+    }
+  }
+  return rules.filter((rule) => rule.rows.length);
+}
+
+export function readFavourites(text) {
+  try { const value = JSON.parse(text); return new Set(Array.isArray(value) ? value.filter((id) => typeof id === 'string') : []); }
+  catch { return new Set(); }
+}
+
+export const fold = (text) => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+export function matchesSetting(entry, words, settings, t) {
+  const { row, tab, group } = entry;
+  const help = typeof row.help === 'function' ? row.help(settings) : row.help;
+  const texts = [settingLabel(row), help, tab.label, group.label];
+  const text = fold([...texts, ...texts.filter(Boolean).map((text) => t(text)), typeof row.key === 'string' && row.key].join(' '));
+  return words.every((word) => text.includes(word));
+}
