@@ -78,7 +78,7 @@ fn a_key_held_from_before_is_let_go_on_its_own_bus_alone() {
 }
 
 #[test]
-fn the_owners_brake_works_while_another_drives_and_their_throttle_does_not() {
+fn the_owners_pedals_and_keys_do_nothing_while_another_drives() {
     let mut p = bus();
     let driven = Axes {
         throttle: 0.6,
@@ -94,7 +94,24 @@ fn the_owners_brake_works_while_another_drives_and_their_throttle_does_not() {
     for _ in 0..30 {
         frame(&mut p);
     }
-    assert!(p.vehicle.physics.controls.brake > 0.2);
+    p.key(35, 0, true);
+    p.analog.brake = Some(1.0);
+    p.analog.steering = Some(1.0);
+    frame(&mut p);
+    let c = p.vehicle.physics.controls;
+    assert_eq!((c.throttle, c.brake, c.steering), (0.6, 0.0, -0.4));
+    assert_eq!((var(&p, "horn"), var(&p, "notch")), (0.0, 0.0));
+}
+
+#[test]
+fn a_gamepad_steers_from_where_the_wheel_of_the_bus_driven_is() {
+    let mut p = bus();
+    p.vehicle.physics.speed = 0.0;
+    assert_eq!(p.wheel_now(), (0.0, 0.0));
+    p.wheel.drive_other(42.0, 0.1);
+    p.analog.steering = Some(0.3);
+    frame(&mut p);
+    assert_eq!(p.wheel_now(), (0.3, 42.0));
 }
 
 #[test]
@@ -199,7 +216,7 @@ fn a_switch_the_owner_takes_hold_of_is_out_of_the_drivers_hand() {
 #[test]
 fn the_driver_sees_from_the_seat_and_leans_with_the_bus() {
     let mut v = bus().vehicle;
-    assert!(seat_view(&v, (0.0, 0.0)).is_none(), "no camera, no view");
+    assert!(seat_view(&v, 0, (0.0, 0.0)).is_none(), "no camera, no view");
     let cam = |x| omsi_vehicle::Camera {
         pos: [x, 5.0, 2.0],
         ..Default::default()
@@ -209,10 +226,10 @@ fn the_driver_sees_from_the_seat_and_leans_with_the_bus() {
     ty.def.camera_std = 1;
     v.position = DVec3::new(100.0, 200.0, 10.0);
     let rot = v.body_rotation();
-    let (eye, yaw, pitch, _) = seat_view(&v, (30.0, -10.0)).unwrap();
+    let (eye, yaw, pitch, _) = seat_view(&v, 0, (30.0, -10.0)).unwrap();
     let seat = glam::Vec3::new(-0.6, 5.0, 2.0) + super::super::EYE_NUDGE;
     let want = v.position + rot.transform_vector3(seat).as_dvec3();
     assert!((eye - want).length() < 1e-4, "{eye} {want}");
-    let (_, ahead, ..) = seat_view(&v, (0.0, 0.0)).unwrap();
+    let (_, ahead, ..) = seat_view(&v, 0, (0.0, 0.0)).unwrap();
     assert!((yaw - ahead - 30.0).abs() < 1e-3 && (pitch + 10.0).abs() < 1e-3);
 }

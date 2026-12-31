@@ -5,10 +5,20 @@ use super::*;
 use omsi_lan::control::{News, Word};
 use omsi_lan::shared_wheel::{self as wheel, Both, Frame};
 
+impl crate::app::NetState {
+    /// The bus our player drives, for the displays: their own (`player`) or another's.
+    pub(crate) fn driven<'a>(
+        &'a self,
+        player: Option<&'a crate::player::Player>,
+    ) -> Option<wheel::Driven<'a>> {
+        (self.wheel).driven(&self.remotes, player.map(|p| &p.vehicle))
+    }
+}
+
 impl App {
     /// A line of the handshake from player `from`.
     pub(crate) fn wheel_word(&mut self, from: u32, word: Word, n: u32) {
-        let news = self.net.wheel.hear(from, word, n);
+        let news = (self.net.wheel).hear(self.net.lan.as_mut(), from, word, n);
         self.wheel_news(news);
     }
 
@@ -27,14 +37,10 @@ impl App {
                 let sent = self.player.as_mut().map(|p| p.wheel.take_sent());
                 w.step(lan, dt, &frame, sent.unwrap_or_default())
             }
-            // (the session is over: each has their own bus again)
-            None => {
-                let (lent, driven) = (w.lending.driver(), w.borrowing.owner());
-                let (ours, theirs) = (w.lending.end(), w.borrowing.end());
-                (lent.and(ours), driven.and(theirs))
-            }
+            None => w.over(),
         };
         self.wheel_news(news);
+        self.leave_seat();
         self.work_shared_wheel();
         let me = self.net.lan.as_ref().map_or(0, |l| l.my_id);
         let lent_to = self.net.wheel.lending.driver();
@@ -47,6 +53,43 @@ impl App {
             let guest = guest.zip(self.player.as_ref().map(|p| &p.vehicle));
             self.gfx.sim_view.lan.seat_guest(w, r, scene, guest);
         }
+    }
+
+    /// The driver's seat of our bus is the driver's: our player stands up beside it.
+    fn leave_seat(&mut self) {
+        let lent = self.net.wheel.lending.driver().is_some();
+        if lent && self.session.on_foot.is_none() && self.player.is_some() {
+            // (who drives it is the news, not the keys on foot)
+            let msg = self.service_msg.take();
+            self.stand_up(true);
+            self.service_msg = msg;
+            self.net.wheel.got_up = true;
+        }
+    }
+
+    /// Our bus is ours again: back in its seat, for one who got up for its driver and is still
+    /// in the bus (or could not stay in it: a cab without a place to stand).
+    fn seat_again(&mut self) {
+        if !std::mem::take(&mut self.net.wheel.got_up) {
+            return;
+        }
+        let inside = self.foot_bus() == Some(crate::humans::BusId::Player);
+        let stand = (self.session.humans.as_mut())
+            .zip(self.player.as_ref())
+            .and_then(|(h, p)| h.driver_stand(&p.vehicle));
+        if inside || stand.is_none() {
+            self.back_to_bus();
+        }
+    }
+
+    /// Another player has the driver's seat of our bus, which is said.
+    pub(crate) fn seat_taken(&mut self) -> bool {
+        let taken = self.net.wheel.lending.driver().is_some();
+        if taken {
+            let text = omsi_ui::i18n::tr_fill(wheel::SEAT_TAKEN, &[]);
+            self.service_msg = Some((text, 4.0));
+        }
+        taken
     }
 
     /// The bus as it is driven from the next step on.
@@ -67,7 +110,15 @@ impl App {
             p.wheel.set_afar(axes);
         }
         for e in events {
+            self.let_driver_in(true);
             self.work_afar(&e.name, e.down);
+            self.let_driver_in(false);
+        }
+    }
+
+    fn let_driver_in(&mut self, on: bool) {
+        if let Some(p) = self.player.as_mut() {
+            p.wheel.let_in(on);
         }
     }
 
@@ -99,13 +150,26 @@ impl App {
             log::info!("LAN: the wheel of our bus ({own}) or theirs: {news:?}");
             match news {
                 News::Asked(id) if !self.may_borrow(id) => {
+                    self.net.wheel.asking.stop();
                     self.net.wheel.answer(self.net.lan.as_mut(), false);
+                    continue;
+                }
+                // (what we asked for)
+                News::Asked(id) if self.net.wheel.asking.of() == Some(id) => {
+                    self.net.wheel.asking.stop();
+                    self.net.wheel.answer(self.net.lan.as_mut(), true);
+                    continue;
+                }
+                News::Wanted(id) if self.player.is_none() || !self.rides_with_us(id) => {
+                    self.net.wheel.deny(self.net.lan.as_mut(), id);
                     continue;
                 }
                 News::Lent(_) => {
                     self.release_vehicle_keys();
+                    self.input.dragging = false;
                     self.input.autopilot = None;
                     if let Some(p) = self.player.as_mut() {
+                        p.release();
                         p.cruise = None;
                         (p.axes.throttle, p.axes.brake) = (0.0, 0.0);
                     }
@@ -114,12 +178,13 @@ impl App {
                 News::Driving(id) => {
                     self.release_vehicle_keys();
                     let bus = self.net.remotes.remotes.get(&id).map(|b| b.vehicle());
-                    let ahead = bus.and_then(crate::player::wheel::seat_camera);
-                    if let (Some(f), Some(c)) = (self.session.on_foot.as_mut(), ahead) {
+                    let ahead = bus.and_then(|b| crate::player::wheel::seat_camera(b, 0));
+                    if let (Some(f), Some((_, c))) = (self.session.on_foot.as_mut(), ahead) {
                         f.look_ahead(c.yaw, c.pitch);
                     }
                 }
-                News::Ended(_) if !own => self.release_vehicle_keys(),
+                News::Ended(_) if own => self.seat_again(),
+                News::Ended(_) => self.release_vehicle_keys(),
                 _ => {}
             }
             let (id, text) = wheel::notice(news, own);
@@ -129,6 +194,51 @@ impl App {
             let text = omsi_ui::i18n::tr_fill(text, &[("{name}", &name)]);
             self.service_msg = Some((text, 6.0));
         }
+    }
+
+    /// While a wheel is lent, the views out of the own bus's seats are neither its owner's nor
+    /// those of who drives the other one: the driver's view is the one out of their own eyes.
+    fn keeps_to_foot_view(&mut self, name: &str) -> bool {
+        let w = &self.net.wheel;
+        let lent = w.lending.driver().or(w.borrowing.owner()).is_some();
+        let Some(f) = self.session.on_foot.as_mut().filter(|_| lent) else {
+            return false;
+        };
+        match name {
+            "view_set_driver" | "view_driver" => {
+                f.cam = crate::on_foot::FootCam::First;
+                self.view = "foot".into();
+            }
+            _ => return wheel::is_seat_view_action(name),
+        }
+        true
+    }
+
+    /// The driver's camera keys at the wheel of another player's bus: its cameras, and none of
+    /// our own bus's. False: another action, or we drive none.
+    pub(crate) fn camera_afar(&mut self, name: &str) -> bool {
+        if self.keeps_to_foot_view(name) {
+            return true;
+        }
+        let away = self.player.as_mut().filter(|p| p.wheel.away());
+        let Some(p) = away.filter(|_| wheel::is_seat_camera_action(name)) else {
+            return false;
+        };
+        let driven = self.net.wheel.borrowing.owner();
+        let bus = driven.and_then(|id| self.net.remotes.remotes.get(&id));
+        let foot = self.session.on_foot.as_mut();
+        // (the free camera is not in the bus)
+        let foot = foot.filter(|f| f.cam == crate::on_foot::FootCam::First);
+        let (Some(bus), Some(f)) = (bus.map(|b| b.vehicle()), foot) else {
+            return true;
+        };
+        if !matches!(name, "view_interiorcam_minus" | "view_interiorcam_plus") {
+            self.cam.view_zoom.remove("foot");
+        }
+        if let Some(text) = p.turn_camera_afar(f, bus, name) {
+            self.service_msg = Some((omsi_ui::i18n::tr_fill(&text, &[]), 2.0));
+        }
+        true
     }
 
     /// The switch of the bus we drive under the cursor: its part and its event.
@@ -176,24 +286,37 @@ impl App {
             && self.net.wheel.lending.peer().is_none()
     }
 
-    /// A line of the player list about player `id` (`SharedWheel::lines`).
+    /// Player `id` is in our bus.
+    fn rides_with_us(&self, id: u32) -> bool {
+        let bus = self.player.as_ref().map(|p| &p.vehicle);
+        (self.net.lan.as_ref()).is_some_and(|l| omsi_lan::passenger::aboard_inside(l, id, bus))
+    }
+
+    /// The player list's lines about player `id` and a wheel.
+    pub(crate) fn wheel_lines(&self, id: u32) -> Vec<(&'static str, &'static str)> {
+        let w = &self.net.wheel;
+        w.lines(id, self.rides_with_us(id), self.may_borrow(id))
+    }
+
+    /// One of them clicked.
     pub(crate) fn wheel_do(&mut self, what: &str, id: u32) {
-        let may = self.may_borrow(id);
-        let bus = self.player.as_ref();
-        let aboard = (self.net.lan.as_ref())
-            .is_some_and(|l| omsi_lan::passenger::aboard_inside(l, id, bus.map(|p| &p.vehicle)));
-        let w = &mut self.net.wheel;
         // (what the list says may have changed since)
-        if !w.lines(id, aboard).iter().any(|l| l.1 == what) {
+        if !self.wheel_lines(id).iter().any(|l| l.1 == what) {
             return;
         }
+        let may = self.may_borrow(id);
+        let bus = self.player.as_ref().map(|p| p.uid);
+        let w = &mut self.net.wheel;
         let news = match what {
             "back" => {
                 let driven = w.lending.driver().is_some();
                 (w.lending.end().filter(|_| driven), None)
             }
             "leave" => (None, w.borrowing.end()),
-            "lend" => return w.offer(id, bus.map(|p| p.uid)),
+            "lend" => return w.offer(self.net.lan.as_mut(), id, bus),
+            "deny" => return w.deny(self.net.lan.as_mut(), id),
+            "ask" => return w.ask(id),
+            "unask" => return w.asking.stop(),
             _ => return w.answer(self.net.lan.as_mut(), may && what == "drive"),
         };
         self.wheel_news(news);

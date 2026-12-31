@@ -217,7 +217,7 @@ impl<'a> MirrorBus<'a> {
 
     /// The bus of player `id`, as this player drives it.
     pub(crate) fn driven(vehicle: &'a omsi_sim::VehicleInstance, id: u32) -> Self {
-        let eye = crate::player::wheel::seat_view(vehicle, (0.0, 0.0));
+        let eye = crate::player::wheel::seat_view(vehicle, 0, (0.0, 0.0));
         MirrorBus {
             vehicle,
             // (no bus of ours has such a number)

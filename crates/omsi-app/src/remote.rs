@@ -108,6 +108,11 @@ impl App {
                 return;
             }
         }
+        // (what no switch of the bus does is not for its owner either while another drives it)
+        let shut = self.player.as_ref().is_some_and(|p| p.wheel.shut());
+        if shut && !matches!(c, Command::Action { .. }) {
+            return;
+        }
         if let Command::Screen { u, v, touch } = c {
             use omsi_sim::htmltex::PointerKind as K;
             if let Some(p) = self.player.as_mut() {

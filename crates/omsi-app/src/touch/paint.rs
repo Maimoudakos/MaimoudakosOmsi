@@ -89,10 +89,7 @@ impl App {
     /// Paint the controls into `painter` (physical pixels). While nothing they are painted
     /// from changed, the last frame's picture is kept (see `Painted`).
     pub(super) fn touch_paint(&mut self) {
-        let speed = self
-            .player
-            .as_ref()
-            .map(|p| p.vehicle.physics.velocity_kmh().abs());
+        let speed = (self.net.driven(self.player.as_ref())).map(|b| b.speed.abs());
         // (the navigator shows the speed already: one speed on the screen)
         let speed = speed
             .filter(|_| !self.menus.navigator.as_ref().is_some_and(|n| n.enabled))

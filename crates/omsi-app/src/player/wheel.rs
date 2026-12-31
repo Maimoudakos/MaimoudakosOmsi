@@ -4,31 +4,66 @@ use super::{ClickTarget, Player, QueuedTriggerRelease};
 use glam::DVec3;
 pub(crate) use omsi_lan::shared_wheel::*;
 
-/// How the driver of `v` sees out of it: `look` is where their eyes turn (yaw from straight
-/// ahead, and pitch).
+/// How the driver of `v` sees out of it by its camera `choice`: `look` is where their eyes turn
+/// (yaw from straight ahead, and pitch).
 pub(crate) fn seat_view(
     v: &omsi_sim::VehicleInstance,
+    choice: usize,
     look: (f32, f32),
 ) -> Option<(DVec3, f32, f32, f32)> {
+    let (part, camera) = seat_camera(v, choice)?;
     let seen = omsi_vehicle::Camera {
         yaw: look.0,
         pitch: look.1,
-        ..seat_camera(v)?.clone()
+        ..camera.clone()
     };
+    if let Some(t) = part.and_then(|k| v.trailers.get(k)) {
+        return Some(t.camera_world_full(&seen));
+    }
     let (eye, yaw, pitch, roll) = v.camera_world_full(&seen);
     let nudge = v.body_rotation().transform_vector3(super::EYE_NUDGE);
     Some((eye + nudge.as_dvec3(), yaw, pitch, roll))
 }
 
-/// The camera OMSI puts at the driver's eyes.
-pub(crate) fn seat_camera(v: &omsi_sim::VehicleInstance) -> Option<&omsi_vehicle::Camera> {
-    let (cams, std) = (&v.ty.def.cameras_driver, v.ty.def.camera_std);
-    cams.get(std).or(cams.first())
-}
-
 impl Player {
+    /// Where the wheel of the bus this player drives is turned to, and how fast it goes (km/h).
+    pub(crate) fn wheel_now(&self) -> (f32, f32) {
+        let own = &self.vehicle.physics;
+        (self.wheel.driven()).unwrap_or((own.controls.steering, own.velocity_kmh()))
+    }
+
+    /// A driver's camera key at the wheel of another player's bus `v`: the camera there and the
+    /// walker's eyes `f`, and nothing of this bus. The text to show, if any.
+    pub(crate) fn turn_camera_afar(
+        &mut self,
+        f: &mut crate::on_foot::OnFoot,
+        v: &omsi_sim::VehicleInstance,
+        name: &str,
+    ) -> Option<String> {
+        let mut text = None;
+        match name {
+            "view_reset_direction" => {}
+            "view_reset_all_directions" => self.wheel.first_camera(),
+            _ => {
+                let count = seat_cameras(v);
+                let back = name == "view_interiorcam_minus";
+                let k = self.wheel.next_camera(back, count)?;
+                text = Some(format!("Driver camera {} of {count}", k + 1));
+            }
+        }
+        let (_, c) = seat_camera(v, self.wheel.camera()?)?;
+        f.look_ahead(c.yaw, c.pitch);
+        text
+    }
+
     /// The driver's mouse on a switch of this bus.
     pub(crate) fn hand_from_afar(&mut self, hand: Hand, down: bool) {
+        let was = self.wheel.let_in(true);
+        self.move_hand(hand, down);
+        self.wheel.let_in(was);
+    }
+
+    fn move_hand(&mut self, hand: Hand, down: bool) {
         match hand {
             Hand::Hold(part, event) if down => {
                 self.wheel.hand = None;
@@ -68,7 +103,9 @@ impl Player {
     /// Once a frame, after the scripts: a switch held is dragged, moved or not.
     pub(crate) fn drag_from_afar(&mut self) {
         if let Some((x, y)) = self.wheel.hand.as_mut().map(std::mem::take) {
+            let was = self.wheel.let_in(true);
             self.drag(x, y);
+            self.wheel.let_in(was);
         }
     }
 
@@ -105,7 +142,9 @@ impl Player {
             self.held_repeat.release(key);
         }
         let Some(engine) = engine else {
+            let was = self.wheel.let_in(true);
             self.action(name, down);
+            self.wheel.let_in(was);
             return;
         };
         if down {

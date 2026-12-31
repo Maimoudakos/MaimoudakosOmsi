@@ -219,22 +219,29 @@ impl OnFoot {
         }
     }
 
-    /// Out of the driver's eyes in `bus`, which another player owns and we drive.
+    /// Out of the driver's eyes in `bus`, which another player owns and we drive, by its camera
+    /// `choice`; `fov`: what the settings and the zoom make of that camera's own.
     pub(crate) fn see_from_wheel(
         &mut self,
         bus: &omsi_sim::VehicleInstance,
+        choice: usize,
+        fov: impl Fn(f32) -> f32,
         camera: Option<&mut omsi_render::Camera>,
     ) {
         let Some((_, heading)) = self.bus_turn.filter(|_| self.cam == FootCam::First) else {
             return;
         };
         let look = (wrap(self.yaw as f64 - heading) as f32, self.pitch);
-        let Some((eye, yaw, pitch, roll)) = crate::player::wheel::seat_view(bus, look) else {
+        let Some((eye, yaw, pitch, roll)) = crate::player::wheel::seat_view(bus, choice, look)
+        else {
             return;
         };
         self.eye = Some(eye);
         if let Some(cam) = camera {
             (cam.position, cam.yaw, cam.pitch, cam.roll) = (eye, yaw, pitch, roll);
+            if let Some((_, c)) = crate::player::wheel::seat_camera(bus, choice) {
+                cam.fov_deg = fov(c.fov);
+            }
         }
     }
 
@@ -536,6 +543,12 @@ impl App {
             ));
             return;
         }
+        self.stand_up(false);
+    }
+
+    /// Up from the wheel, whatever the settings say; `stay`: in the bus, if there is a place to
+    /// stand by the seat.
+    pub(crate) fn stand_up(&mut self, stay: bool) {
         // the other vehicles round the own bus (room to step out)
         let others: Vec<Obb> = {
             let at = self
@@ -639,7 +652,8 @@ impl App {
                 outside_spot(h, self.world.as_deref(), v, &others, side.signum(), seat_w)
             }
             _ => None,
-        };
+        }
+        .filter(|_| !stay || stand.is_none());
         let _ = face;
         let rear = v.active_cab.and_then(|k| {
             let ((from, xy), base) = (v.cab_exit(k, look)?, v.trailers[k].position.z);
@@ -974,7 +988,7 @@ impl App {
 
     /// Esc → Back to my bus: wherever the walker has got to, back at the wheel.
     pub(crate) fn back_to_bus(&mut self) {
-        if self.session.on_foot.is_some() && self.player.is_some() {
+        if self.session.on_foot.is_some() && self.player.is_some() && !self.seat_taken() {
             self.sit_at_the_wheel();
             self.service_msg = Some(("Back at the wheel".into(), 3.0));
         }
@@ -997,12 +1011,18 @@ impl App {
         if front.is_some_and(|s| (s - pos).truncate().length() < (seat - pos).truncate().length()) {
             return false;
         }
+        if self.seat_taken() {
+            return true;
+        }
         self.walk_in(seat - DVec3::new(0.0, 0.0, 0.45), Then::RearCab(k));
         true
     }
 
     /// In through the cab to the own bus's driver's place, walked, then at the wheel.
     fn walk_to_wheel(&mut self) {
+        if self.seat_taken() {
+            return;
+        }
         let to = self.player.as_ref().and_then(|p| {
             let v = &p.vehicle;
             let h = self.session.humans.as_mut()?;
@@ -1109,6 +1129,7 @@ impl App {
             });
             // (any bus: the own, a timetable bus, another player's)
             match h.place_looked_at(bus, pos, look, wheel, 2.5) {
+                Some(Place::Wheel) if self.seat_taken() => {}
                 Some(Place::Wheel) => {
                     if let Some(p) = self.player.as_mut() {
                         seat_in_cab(p, None);
@@ -1552,7 +1573,7 @@ pub(crate) fn tick(cx: &mut OnFootCx, dt: f32) {
     };
     let dt64 = dt as f64;
     f.ease_crouch(dt);
-    if !driving_other(cx) {
+    if !driving_other(cx) || arrows_glance(cx) {
         look_with_keys(&mut f, cx.input, dt);
     }
     let own_bus = cx.player.player.is_some();
@@ -1589,6 +1610,14 @@ pub(crate) fn tick(cx: &mut OnFootCx, dt: f32) {
 /// Walked in to a driver's place: at the wheel now.
 fn at_the_wheel_now(cx: &mut OnFootCx) -> bool {
     match cx.people.on_foot.as_mut().and_then(|f| f.arrive.take()) {
+        // (lent on the way there: they stand beside its seat)
+        Some(Then::Wheel | Then::RearCab(_)) if cx.net.wheel.lending.driver().is_some() => {
+            let bus = cx.player.player.as_ref().map(|p| &p.vehicle);
+            let stand = (cx.people.humans.as_mut().zip(bus)).and_then(|(h, v)| h.driver_stand(v));
+            if let Some(f) = cx.people.on_foot.as_mut() {
+                f.inside = stand.map(|l| (BusId::Player, l));
+            }
+        }
         Some(Then::Wheel) if cx.player.player.is_some() => {
             if let Some(p) = cx.player.player.as_mut() {
                 seat_in_cab(p, None);
@@ -1654,6 +1683,15 @@ fn key(input: &crate::app::InputState, k: KeyCode) -> bool {
 /// At the wheel of another player's bus the keys are its driver's.
 fn driving_other(cx: &OnFootCx) -> bool {
     cx.player.player.as_ref().is_some_and(|p| p.wheel.away())
+}
+
+/// With a steering wheel the arrows turn the head, as in the own bus, and only Ctrl+arrows
+/// switch its cameras.
+fn arrows_glance(cx: &OnFootCx) -> bool {
+    let ctrl = [KeyCode::ControlLeft, KeyCode::ControlRight];
+    !cx.common.settings.arrows_switch_cams
+        && (cx.input.controllers.as_ref()).is_some_and(|c| c.wheel_steering())
+        && !ctrl.iter().any(|k| cx.input.keys.contains(k))
 }
 
 fn look_with_keys(f: &mut OnFoot, input: &crate::app::InputState, dt: f32) {

@@ -258,6 +258,9 @@ impl App {
         if self.vr_action(name) {
             return true;
         }
+        if self.camera_afar(name) {
+            return true;
+        }
         match name {
             "sim_pause" => self.toggle_pause(),
             "pax_door_request" => self.request_passenger_door(),
@@ -600,7 +603,7 @@ impl App {
                 if self.input.headlight_flash_active {
                     return true;
                 }
-                if let Some(p) = self.player.as_mut() {
+                if let Some(p) = self.player.as_mut().filter(|p| !p.wheel.shut()) {
                     self.input.headlight_flash_active = true;
                     p.high_beam_flash(true);
                 }
@@ -776,7 +779,7 @@ impl App {
     }
 
     pub(crate) fn toggle_cruise(&mut self) {
-        if let Some(p) = self.player.as_mut() {
+        if let Some(p) = self.player.as_mut().filter(|p| !p.wheel.shut()) {
             self.service_msg = Some((p.toggle_cruise(), 2.5));
         }
     }

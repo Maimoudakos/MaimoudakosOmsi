@@ -727,20 +727,77 @@ fn at_the_wheel_of_anothers_bus_the_view_is_from_its_seat_and_turns_with_it() {
     // (not in it yet: the eyes stay the walker's)
     let before = cam.position;
     f.bus_turn = None;
-    f.see_from_wheel(&bus, Some(&mut cam));
+    f.see_from_wheel(&bus, 0, |own| own, Some(&mut cam));
     assert_eq!(cam.position, before);
     f.bus_turn = Some((id, 40.0));
     f.look_ahead(0.0, -8.0);
     // the bus turns between two frames, and the player looks 25 degrees to the right
     turn_with_bus(&mut f, Some((id, 50.0)));
     f.yaw += 25.0;
-    f.see_from_wheel(&bus, Some(&mut cam));
-    let want = crate::player::wheel::seat_view(&bus, (25.0, -8.0)).unwrap();
+    f.see_from_wheel(&bus, 0, |own| own, Some(&mut cam));
+    let want = crate::player::wheel::seat_view(&bus, 0, (25.0, -8.0)).unwrap();
     assert!((cam.position - want.0).length() < 1e-6);
     assert!((cam.yaw - want.1).abs() < 1e-3 && (cam.pitch - want.2).abs() < 1e-3);
     // the free camera flies on its own
     f.cam = FootCam::Free;
     cam.position = before;
-    f.see_from_wheel(&bus, Some(&mut cam));
+    f.see_from_wheel(&bus, 0, |own| own, Some(&mut cam));
     assert_eq!(cam.position, before);
+}
+
+#[test]
+fn the_camera_keys_step_through_the_cameras_of_the_bus_driven() {
+    let cam = |x: f32, yaw: f32, fov: f32| omsi_vehicle::Camera {
+        pos: [x, 5.0, 2.0],
+        yaw,
+        pitch: -5.0,
+        fov,
+        ..Default::default()
+    };
+    let mut bus = crate::schedule::tests::script_test_vehicle("", "", "");
+    let def = &mut std::sync::Arc::make_mut(&mut bus.ty).def;
+    def.cameras_driver = vec![
+        cam(1.0, 90.0, 30.0),
+        cam(-0.6, 0.0, 50.0),
+        cam(0.0, -40.0, 40.0),
+    ];
+    def.camera_std = 1;
+    let mut own = crate::spawn::test_player(
+        crate::schedule::tests::script_test_vehicle("", "", ""),
+        vec![],
+    );
+    own.cam_choice = (2, 1);
+    own.wheel.drive_other(0.0, 0.1);
+    let mut f = walker();
+    f.bus_turn = Some((BusId::Ai(7), 0.0));
+    let mut seen = |own: &mut crate::player::Player, key: &str| {
+        let text = own.turn_camera_afar(&mut f, &bus, key);
+        let mut cam = omsi_render::Camera {
+            position: DVec3::ZERO,
+            yaw: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            fov_deg: 60.0,
+            near: 0.1,
+            far: 6000.0,
+        };
+        let choice = own.wheel.camera().unwrap();
+        f.see_from_wheel(&bus, choice, |own| own, Some(&mut cam));
+        f.yaw += 33.0;
+        (cam.yaw.round(), cam.fov_deg, text)
+    };
+    let said = |n: u32| Some(format!("Driver camera {n} of 3"));
+    let (next, back) = ("view_interiorcam_plus", "view_interiorcam_minus");
+    assert_eq!(seen(&mut own, next), (-40.0, 40.0, said(2)));
+    assert_eq!(seen(&mut own, back), (0.0, 50.0, said(1)));
+    assert_eq!(seen(&mut own, back), (90.0, 30.0, said(3)));
+    // ahead again by the same camera, and by the standard one
+    assert_eq!(seen(&mut own, "view_reset_direction"), (90.0, 30.0, None));
+    let all = "view_reset_all_directions";
+    assert_eq!(seen(&mut own, all), (0.0, 50.0, None));
+    assert_eq!(
+        own.cam_choice,
+        (2, 1),
+        "the own bus's cameras stay as they were"
+    );
 }

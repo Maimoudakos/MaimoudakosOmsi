@@ -11434,8 +11434,18 @@ _version: 2
   en: "Drive their bus"
 "Give their bus back":
   en: "Give their bus back"
-"{name} drives your bus now. Your brake still works.":
-  en: "{name} drives your bus now. Your brake still works."
+"Ask to drive their bus":
+  en: "Ask to drive their bus"
+"Take my request back":
+  en: "Take my request back"
+"{name} drives your bus now: take it back in the player list (game menu)":
+  en: "{name} drives your bus now: take it back in the player list (game menu)"
+"{name} asks to drive your bus: answer in the player list (game menu)":
+  en: "{name} asks to drive your bus: answer in the player list (game menu)"
+"{name} does not let you drive their bus":
+  en: "{name} does not let you drive their bus"
+"Another player drives your bus: take it back in the player list (game menu) first":
+  en: "Another player drives your bus: take it back in the player list (game menu) first"
 "{name} lets you drive their bus: answer in the player list (game menu)":
   en: "{name} lets you drive their bus: answer in the player list (game menu)"
 "You drive the bus of {name} now":

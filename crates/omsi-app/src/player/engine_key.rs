@@ -26,8 +26,8 @@ impl Player {
         // (a driving key let go that was never down here - pressed under Shift as another
         // key - has no `_off` to give)
         let was_down = self.axes.held(a);
-        // (another player drives this bus: the brake alone is still its own player's)
-        if pressed && self.wheel.afar.is_some() && a != EngineAction::Brake {
+        // (another player drives this bus)
+        if pressed && self.wheel.afar.is_some() {
             return;
         }
         self.axes.set(a, pressed);

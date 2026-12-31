@@ -293,6 +293,9 @@ impl App {
             return false;
         };
         let drag = std::mem::take(&mut self.input.drag_delta);
+        if p.wheel.shut() {
+            return false;
+        }
         p.occlude_controls = self.view == "outside";
         p.drawn_outside = !self.cam.in_cab;
         if !pressed {

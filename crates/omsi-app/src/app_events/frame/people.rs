@@ -169,7 +169,15 @@ pub(super) fn after_humans(cx: AfterHumansCx, dt: f32) {
         let driven = cx.net.wheel.borrowing.owner();
         let bus = driven.and_then(|id| cx.net.remotes.remotes.get(&id));
         if let Some(b) = bus.filter(|_| f.eye_aboard().is_some()) {
-            f.see_from_wheel(b.vehicle(), cx.view.camera.as_mut());
+            let wheel = cx.player.player.as_ref().and_then(|p| p.wheel.camera());
+            let zoom = crate::app_impl::with_zoom_hold(
+                cx.view.cam.view_zoom.get("foot").copied(),
+                cx.view.cam.zoom_hold.factor,
+            );
+            let setting = cx.common.settings.fov;
+            let fov = |own| crate::app_impl::drawn_fov(own, None, setting, zoom);
+            let choice = wheel.unwrap_or(0);
+            f.see_from_wheel(b.vehicle(), choice, fov, cx.view.camera.as_mut());
         }
     }
     if !*cx.clock.paused {

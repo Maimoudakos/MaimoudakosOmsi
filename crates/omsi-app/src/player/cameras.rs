@@ -1,5 +1,6 @@
 //! The bus's cameras and its meshes put where its state says.
 
+use super::wheel::driver_camera_slot;
 use super::*;
 use omsi_vehicle::own_views::ViewId;
 
@@ -255,13 +256,7 @@ impl Player {
     /// interior-camera keys go on from the last of one part's into the next part's
     /// (0x706278 @0x7067d1, @0x706a3c).
     pub(crate) fn driver_camera_count(&self) -> usize {
-        self.vehicle.ty.def.cameras_driver.len()
-            + self
-                .vehicle
-                .trailers
-                .iter()
-                .map(|t| t.ty.def.cameras_driver.len())
-                .sum::<usize>()
+        super::wheel::seat_cameras(&self.vehicle)
     }
 
     /// The seat as Settings moved it, for the driver camera chosen now: the standard one,
@@ -630,10 +625,6 @@ fn seat_of_view(choice: usize, seat: Vec3) -> Vec3 {
 
 fn seat_carried(old: usize, new: usize, seat: Vec3) -> Vec3 {
     seat_of_view(old, seat) - seat_of_view(new, seat)
-}
-
-fn driver_camera_slot(std: usize, front: usize, choice: usize, total: usize) -> usize {
-    (std % front.max(1) + choice) % total.max(1)
 }
 
 /// The choice the cab panel's left and right arrows take (#571): camera 2 to the left (or the

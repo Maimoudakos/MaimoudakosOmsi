@@ -16,7 +16,14 @@
 //! drive offer <n + 1>  ->                    the link was lost and is back: the driver's game
 //!                      <-     drive yes ...  agrees by itself, off the throttle
 //! drive end <n>        <->    drive end <n>  either, at any time
+//!
+//!                      <-     drive ask <m>  a player asks for the wheel: the owner is asked
+//! drive offer <n>      ->                    ... and lends it as above, which the driver's
+//!                                            game agrees to by itself
+//! drive deny <m>       ->                    ... or does not
 //! ```
+//!
+//! `<m>` numbers what is asked for, and is no lending's.
 //!
 //! `<n>` numbers the lending. Whatever carries another number is from one that has ended and
 //! moves nothing, however late it comes, and the numbers go up. A link that fails for longer
@@ -40,6 +47,8 @@ const GONE: f32 = 15.0;
 const AGAIN: f32 = 0.5;
 /// An offer nobody answers ends.
 const OFFER: f32 = 60.0;
+/// Asked for no more once it is not said for this long.
+const UNASKED: f32 = 5.0;
 /// The other's `end` is said this often, for a link that loses some.
 const ENDS: u32 = 4;
 /// The throttle counts as let go below this.
@@ -53,14 +62,18 @@ pub enum Word {
     No,
     Go,
     End,
+    Ask,
+    Deny,
 }
 
-const WORDS: [(Word, &str); 5] = [
+const WORDS: [(Word, &str); 7] = [
     (Word::Offer, "offer"),
     (Word::Yes, "yes"),
     (Word::No, "no"),
     (Word::Go, "go"),
     (Word::End, "end"),
+    (Word::Ask, "ask"),
+    (Word::Deny, "deny"),
 ];
 
 /// `drive <word> <n>`, or None for another command.
@@ -98,6 +111,10 @@ pub enum News {
     Ended(u32),
     /// The player did not want to, or never answered.
     Refused(u32),
+    /// (the owner) Player asks for our wheel.
+    Wanted(u32),
+    /// (the driver) The player does not give us theirs, or never answered.
+    Denied(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -112,6 +129,12 @@ enum Stage {
     Driving,
     /// ... and was until the link failed.
     Lost,
+}
+
+/// A game begun again must not number on from where it was heard last.
+fn first_number() -> u32 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.map_or(0, |t| t.as_secs() as u32)
 }
 
 /// The ends still to be said: to whom, the lending's number, how often.
@@ -169,9 +192,7 @@ impl Lending {
             return false;
         }
         if self.n == 0 {
-            // (a game begun again must not number on from where it was heard last)
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-            self.n = now.map_or(0, |t| t.as_secs() as u32);
+            self.n = first_number();
         }
         self.left = None;
         self.peer = to;
@@ -499,6 +520,127 @@ impl Borrowing {
         }
         self.due = (self.due - 1.0 / RATE).clamp(0.0, 1.0 / RATE);
         (told, Some((self.peer, self.n, &mut self.input)))
+    }
+}
+
+/// The wheel asked for: that of another's bus by us, and ours by the others.
+#[derive(Debug, Default)]
+pub struct Asking {
+    /// Whom we ask, for how long, and since when our line was last said.
+    to: Option<(u32, f32, f32)>,
+    n: u32,
+    wanted: Vec<Wanted>,
+    /// The last of each player's that is answered, and whether they were denied.
+    answered: Vec<(u32, u32, bool)>,
+}
+
+#[derive(Debug)]
+struct Wanted {
+    from: u32,
+    n: u32,
+    silent: f32,
+}
+
+impl Asking {
+    /// Whose wheel we ask for.
+    pub fn of(&self) -> Option<u32> {
+        self.to.map(|t| t.0)
+    }
+
+    pub fn ask(&mut self, to: u32) {
+        if self.to.is_none() && to != 0 {
+            if self.n == 0 {
+                self.n = first_number();
+            }
+            self.n = self.n.wrapping_add(1).max(1);
+            self.to = Some((to, 0.0, AGAIN));
+        }
+    }
+
+    /// We do not ask any more. (The owner's game hears no more of it, and forgets it.)
+    pub fn stop(&mut self) {
+        self.to = None;
+    }
+
+    /// Whether player `from` waits for our answer.
+    pub fn wanted_by(&self, from: u32) -> bool {
+        self.wanted.iter().any(|w| w.from == from)
+    }
+
+    /// Everybody who waits is answered: denied, but for the player `yes` who gets the wheel.
+    pub fn answer(&mut self, yes: Option<u32>) -> Told {
+        let waiting: Vec<u32> = self.wanted.iter().map(|w| w.from).collect();
+        let mut told = Told::default();
+        for from in waiting {
+            told.say
+                .extend(self.answer_one(from, Some(from) == yes).say);
+        }
+        told
+    }
+
+    pub fn answer_one(&mut self, from: u32, yes: bool) -> Told {
+        let mut told = Told::default();
+        if let Some(k) = self.wanted.iter().position(|w| w.from == from) {
+            let n = self.wanted.remove(k).n;
+            self.answered.retain(|a| a.0 != from);
+            self.answered.push((from, n, !yes));
+            if !yes {
+                told.say.push((from, line(Word::Deny, n)));
+            }
+        }
+        told
+    }
+
+    /// A line from player `from`, and what there is to say to it.
+    pub fn hear(&mut self, from: u32, word: Word, n: u32) -> Told {
+        let mut told = Told::default();
+        match word {
+            Word::Ask => {
+                let last = self.answered.iter().find(|a| a.0 == from);
+                if let Some(&(_, _, denied)) = last.filter(|a| !newer(n, a.1)) {
+                    // (they have not heard our answer)
+                    if denied {
+                        told.say.push((from, line(Word::Deny, n)));
+                    }
+                } else if let Some(w) = self.wanted.iter_mut().find(|w| w.from == from) {
+                    (w.n, w.silent) = (n, 0.0);
+                } else if self.wanted.len() < 32 {
+                    self.wanted.push(Wanted {
+                        from,
+                        n,
+                        silent: 0.0,
+                    });
+                    told.news = Some(News::Wanted(from));
+                }
+            }
+            Word::Deny if self.of() == Some(from) && n == self.n => {
+                self.stop();
+                told.news = Some(News::Denied(from));
+            }
+            _ => {}
+        }
+        told
+    }
+
+    pub fn step(&mut self, dt: f32) -> Told {
+        let mut told = Told::default();
+        self.wanted.retain_mut(|w| {
+            w.silent += dt;
+            w.silent < UNASKED
+        });
+        if let Some((to, age, said)) = self.to.as_mut() {
+            let to = *to;
+            *age += dt;
+            *said += dt;
+            if *age > OFFER {
+                self.stop();
+                told.news = Some(News::Denied(to));
+            } else if *said >= AGAIN {
+                *said = 0.0;
+                told.say.push((to, line(Word::Ask, self.n)));
+            }
+        }
+        told
     }
 }
 

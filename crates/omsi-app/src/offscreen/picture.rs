@@ -442,9 +442,10 @@ impl Offscreen<'_> {
                         });
                     }
                 }
-                nav.badge =
-                    (settings.nav_badge).then(|| crate::app_events::map_badge(p, line.as_deref()));
-                let (outside_temp, inside_temp) = crate::app_events::vehicle_temperatures(p);
+                nav.badge = (settings.nav_badge)
+                    .then(|| crate::app_events::map_badge(&p.vehicle, line.as_deref()));
+                let (outside_temp, inside_temp) =
+                    omsi_lan::shared_wheel::Driven::own(&p.vehicle).temperatures();
                 let frame = navigator::NavFrame {
                     traffic: traffic.as_deref(),
                     touch: crate::platform::touch_controls(),

@@ -78,3 +78,224 @@ fn one_switch_at_a_time_is_held_and_one_that_cannot_be_named_is_left_alone() {
     let mut own = Wheel::default();
     assert!(!own.drag(1.0, 1.0) && !own.grab(None, "a"));
 }
+
+/// One of two games in a session: what the game does with what it hears.
+struct Game {
+    lan: LanSession,
+    wheel: SharedWheel,
+    aboard: Option<u32>,
+    news: Vec<(News, bool)>,
+}
+
+impl Game {
+    fn new(lan: LanSession) -> Game {
+        Game {
+            lan,
+            wheel: SharedWheel::default(),
+            aboard: None,
+            news: Vec::new(),
+        }
+    }
+
+    fn told(&mut self, (ours, theirs): Both) {
+        for (news, own) in [(ours, true), (theirs, false)] {
+            let Some(news) = news else { continue };
+            if matches!(news, News::Asked(id) if self.wheel.asking.of() == Some(id)) {
+                self.wheel.asking.stop();
+                self.wheel.answer(Some(&mut self.lan), true);
+                continue;
+            }
+            self.news.push((news, own));
+        }
+    }
+
+    fn tick(&mut self, dt: f32, axes: Axes) {
+        self.lan.tick(dt, &omsi_net::Pose::default());
+        for (from, text) in self.lan.take_commands() {
+            if let Some((word, n)) = crate::control::parse(&text) {
+                let news = self.wheel.hear(Some(&mut self.lan), from, word, n);
+                self.told(news);
+            }
+        }
+        let frame = Frame {
+            bus: Some(1),
+            aboard: self.aboard,
+            paused: false,
+        };
+        let news = (self.wheel).step(&mut self.lan, dt, &frame, (axes, Vec::new()));
+        self.told(news);
+    }
+
+    fn lines(&self, id: u32, aboard: bool, theirs: bool) -> Vec<&'static str> {
+        let lines = self.wheel.lines(id, aboard, theirs);
+        lines.into_iter().map(|l| l.1).collect()
+    }
+}
+
+fn run(games: &mut [Game; 2], until: impl Fn(&[Game; 2]) -> bool) {
+    for _ in 0..400 {
+        if until(games) {
+            return;
+        }
+        for (k, g) in games.iter_mut().enumerate() {
+            let throttle = 0.25 * (k + 1) as f32;
+            g.tick(
+                0.05,
+                Axes {
+                    throttle,
+                    ..Default::default()
+                },
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("never: {:?} / {:?}", games[0].news, games[1].news);
+}
+
+/// Two games joined, the asking one (`asker`, 0 the host) in the other's bus.
+fn session(asker: usize) -> ([Game; 2], [u32; 2]) {
+    let world = omsi_net::WorldInfo::default();
+    let host = LanSession::host(0, "host", world.clone(), false).unwrap();
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], host.local_addr().unwrap().port()));
+    let client = LanSession::join_addr(vec![addr], None, "client", world).unwrap();
+    let mut games = [Game::new(host), Game::new(client)];
+    run(&mut games, |g| {
+        g[1].lan.my_id != 0 && g[0].lan.peers().next().is_some()
+    });
+    let ids = [games[0].lan.my_id, games[1].lan.my_id];
+    games[asker].aboard = Some(ids[1 - asker]);
+    (games, ids)
+}
+
+#[test]
+fn either_player_asks_for_the_others_bus_drives_it_and_gives_it_back() {
+    for asker in [0, 1] {
+        let owner = 1 - asker;
+        let (mut g, ids) = session(asker);
+        assert_eq!(g[asker].lines(ids[owner], false, true), ["ask"]);
+        g[asker].wheel.ask(ids[owner]);
+        run(&mut g, |g| {
+            g[owner].news == [(News::Wanted(ids[asker]), true)]
+        });
+        // nobody drives before the owner says so
+        assert_eq!(g[owner].wheel.lending.peer(), None);
+        assert_eq!(g[owner].lines(ids[asker], true, false), ["lend", "deny"]);
+        assert_eq!(g[asker].lines(ids[owner], false, true), ["unask"]);
+        g[owner].news.clear();
+        let Game { lan, wheel, .. } = &mut g[owner];
+        wheel.offer(Some(lan), ids[asker], Some(1));
+        let pedal = 0.25 * (asker + 1) as f32;
+        run(&mut g, |g| {
+            (g[owner].wheel.lending.axes()).is_some_and(|a| (a.throttle - pedal).abs() < 0.01)
+        });
+        assert_eq!(g[owner].news, [(News::Lent(ids[asker]), true)]);
+        assert_eq!(g[asker].news, [(News::Driving(ids[owner]), false)]);
+        // the roles are each player's own, and nobody is still asked for anything
+        assert_eq!(g[owner].wheel.lending.driver(), Some(ids[asker]));
+        assert_eq!(g[asker].wheel.borrowing.owner(), Some(ids[owner]));
+        assert_eq!(g[asker].wheel.lending.driver(), None);
+        assert_eq!(g[owner].wheel.borrowing.owner(), None);
+        assert_eq!(g[owner].lines(ids[asker], true, false), ["back"]);
+        assert_eq!(g[asker].lines(ids[owner], false, true), ["leave"]);
+        let left = g[asker].wheel.borrowing.end();
+        g[asker].told((None, left));
+        run(&mut g, |g| g[owner].wheel.lending.peer().is_none());
+        assert_eq!(g[owner].news.last(), Some(&(News::Ended(ids[asker]), true)));
+        assert_eq!(g[asker].lines(ids[owner], false, true), ["ask"]);
+        // and once more, which the numbers of the first time do not stop
+        g[asker].wheel.ask(ids[owner]);
+        run(&mut g, |g| g[owner].wheel.asking.wanted_by(ids[asker]));
+    }
+}
+
+#[test]
+fn a_request_is_rejected_and_the_buses_stay_their_owners() {
+    for asker in [0, 1] {
+        let owner = 1 - asker;
+        let (mut g, ids) = session(asker);
+        g[asker].wheel.ask(ids[owner]);
+        run(&mut g, |g| g[owner].wheel.asking.wanted_by(ids[asker]));
+        let Game { lan, wheel, .. } = &mut g[owner];
+        wheel.deny(Some(lan), ids[asker]);
+        run(&mut g, |g| {
+            g[asker].news == [(News::Denied(ids[owner]), false)]
+        });
+        assert_eq!(g[asker].lines(ids[owner], false, true), ["ask"]);
+        assert_eq!(g[owner].lines(ids[asker], true, false), ["lend"]);
+        assert_eq!(g[owner].wheel.lending.peer(), None);
+        assert_eq!(g[asker].wheel.borrowing.owner(), None);
+    }
+}
+
+#[test]
+fn an_owner_who_drives_anothers_bus_or_has_lent_their_own_is_not_asked() {
+    let (mut g, ids) = session(1);
+    // (somebody else, not in this session, has the wheel)
+    g[0].wheel.offer(None, 77, Some(1));
+    g[1].wheel.ask(ids[0]);
+    run(&mut g, |g| !g[1].news.is_empty());
+    assert_eq!(g[1].news, [(News::Denied(ids[0]), false)]);
+    assert!(g[0].news.is_empty() && !g[0].wheel.asking.wanted_by(ids[1]));
+}
+
+#[test]
+fn a_request_ends_with_the_ride_and_with_the_session() {
+    let (mut g, ids) = session(1);
+    g[1].wheel.ask(ids[0]);
+    run(&mut g, |g| g[0].wheel.asking.wanted_by(ids[1]));
+    // out of the bus: nothing is asked any more, and the owner's list forgets it
+    g[1].aboard = None;
+    run(&mut g, |g| g[1].wheel.asking.of().is_none());
+    run(&mut g, |g| !g[0].wheel.asking.wanted_by(ids[1]));
+    g[1].aboard = Some(ids[0]);
+    g[1].wheel.ask(ids[0]);
+    assert_eq!(g[1].wheel.over(), (None, None));
+    assert_eq!(g[1].wheel.asking.of(), None);
+}
+
+#[test]
+fn nothing_the_owner_presses_works_a_bus_another_drives() {
+    let mut w = Wheel::default();
+    assert!(!w.sent("horn", true), "their own bus, their own horn");
+    w.set_afar(Some(Axes {
+        brake: 0.1,
+        ..Default::default()
+    }));
+    let own = Axes {
+        throttle: 1.0,
+        brake: 1.0,
+        clutch: 1.0,
+        steering: 1.0,
+    };
+    assert_eq!(w.pedals(0.016, own), (0.0, 0.1));
+    assert_eq!(w.rest(own.clutch, own.steering), (0.0, 0.0));
+    // one held from before is let go, one pressed now does nothing, let go neither
+    assert!(!w.sent("horn", false));
+    assert!(w.sent("wiper", true) && w.sent("wiper", false));
+    assert!(w.sent_tap(GEAR_UP));
+    // the driver's game works it
+    w.let_in(true);
+    assert!(!w.sent("horn", true) && !w.shut());
+    w.let_in(false);
+    // held over the end: it does nothing, and the next press is the owner's
+    assert!(w.sent("wiper", true));
+    w.set_afar(None);
+    assert!(w.sent("wiper", false) && !w.sent("wiper", true));
+}
+
+#[test]
+fn the_cameras_there_go_round_and_begin_at_the_standard_one() {
+    let mut w = Wheel::default();
+    assert_eq!((w.camera(), w.next_camera(false, 3)), (None, None));
+    w.drive_other(0.0, 0.1);
+    assert_eq!(w.camera(), Some(0));
+    let round = [false, false, false, true, true].map(|back| w.next_camera(back, 3));
+    assert_eq!(round, [1, 2, 0, 2, 1].map(Some));
+    w.first_camera();
+    assert_eq!(w.camera(), Some(0));
+    assert_eq!(w.next_camera(true, 1), None, "there is no other");
+    w.next_camera(true, 3);
+    w.drive_own();
+    w.drive_other(0.0, 0.1);
+    assert_eq!(w.camera(), Some(0));
+}

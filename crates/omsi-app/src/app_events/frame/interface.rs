@@ -469,11 +469,14 @@ impl App {
         // (on foot with no bus of one's own the navigator and the city map go on as well:
         // a walker who had deleted the bus could not open the map, #2118)
         let p = self.player.as_ref();
-        let walking = self.session.on_foot.is_some();
+        let bus = self.net.driven(p);
+        // (at the wheel of another player's bus: it, and nothing of the own one's duty)
+        let away = bus.is_some_and(|b| b.theirs.is_some());
+        let walking = self.session.on_foot.is_some() && !away;
         if let (Some(nav), Some(_), true) = (
             self.menus.navigator.as_mut(),
             self.gfx.surface.as_ref(),
-            p.is_some() || walking,
+            bus.is_some() || walking,
         ) {
             let old_enabled = nav.enabled;
             let old_opacity = nav.opacity;
@@ -490,7 +493,10 @@ impl App {
             if nav_hidden {
                 nav.enabled = false;
             }
-            nav.set_screen(p.and_then(|p| navigator::Screen::of_vehicle(&p.vehicle, &p.render)));
+            nav.set_screen(
+                p.filter(|_| !away)
+                    .and_then(|p| navigator::Screen::of_vehicle(&p.vehicle, &p.render)),
+            );
             if let Some(w) = self.world.as_ref() {
                 nav.start_map(w.clone());
             }
@@ -501,9 +507,13 @@ impl App {
                     d.learn_places(places);
                 }
             }
-            let (line, terminus, stops, trip) = navigator::duty_parts(self.session.duty.as_ref());
+            let duty = self.session.duty.as_ref().filter(|_| !away);
+            let (mut line, mut terminus, stops, trip) = navigator::duty_parts(duty);
+            if let Some((l, to)) = bus.and_then(|b| b.signs()) {
+                (line, terminus) = (Some(l), Some(to));
+            }
             if nav.screen_wants_history() {
-                nav.set_completed_stops(self.session.duty.as_ref());
+                nav.set_completed_stops(duty);
             }
             match (
                 trip,
@@ -553,11 +563,11 @@ impl App {
                 });
             }
             // (a walker with no duty is what the map follows, no bus: the arrow)
-            nav.badge = p
-                .filter(|_| self.settings.nav_badge && (!walking || self.session.duty.is_some()))
-                .map(|p| super::map_badge(p, line.as_deref()));
-            let (outside_temp, inside_temp) = match p {
-                Some(p) => vehicle_temperatures(p),
+            nav.badge = bus
+                .filter(|_| self.settings.nav_badge && (!walking || duty.is_some()))
+                .map(|b| super::map_badge(b.vehicle, line.as_deref()));
+            let (outside_temp, inside_temp) = match bus {
+                Some(b) => b.temperatures(),
                 None => {
                     let t = omsi_sim::host::ambient_weather().map_or(15.0, |w| w.0);
                     (t, t)
@@ -566,12 +576,11 @@ impl App {
             // (on foot the map follows the walker, not the bus left standing - but on a duty it
             // stays the bus's: the route and the stops are the bus's, and walking round the bus
             // standing at a stop recalculated the route and moved the stops on, #2426)
-            let (at, heading) = match (self.session.on_foot.as_ref(), p) {
-                (Some(_), Some(p)) if self.session.duty.is_some() => {
-                    (p.vehicle.position, p.vehicle.heading)
-                }
+            let on_foot = self.session.on_foot.as_ref().filter(|_| walking);
+            let (at, heading) = match (on_foot, bus) {
+                (Some(_), Some(b)) if duty.is_some() => (b.vehicle.position, b.vehicle.heading),
                 (Some(f), _) => (f.pos, f.heading),
-                (None, Some(p)) => (p.vehicle.position, p.vehicle.heading),
+                (None, Some(b)) => (b.vehicle.position, b.vehicle.heading),
                 (None, None) => return,
             };
             let frame = navigator::NavFrame {
@@ -585,20 +594,18 @@ impl App {
                     .unwrap_or_default(),
                 bus: at,
                 heading,
-                speed_kmh: p.map_or(0.0, |p| p.vehicle.physics.velocity_kmh()),
+                speed_kmh: bus.map_or(0.0, |b| b.speed),
                 outside_temp,
                 inside_temp,
                 line,
                 terminus,
                 stops,
-                delay: self
-                    .session
-                    .duty
-                    .as_ref()
-                    .zip(p)
-                    .map(|(_, p)| p.vehicle.host.tt_delay as f64),
-                passengers: self.session.humans.as_ref().map(|h| h.riding()),
-                stop_requested: p.is_some_and(|p| p.vehicle.stop_requested()),
+                delay: duty.zip(p).map(|(_, p)| p.vehicle.host.tt_delay as f64),
+                passengers: {
+                    let own = self.session.humans.as_ref().map(|h| h.riding());
+                    bus.map_or(own, |b| b.riding(own))
+                },
+                stop_requested: bus.is_some_and(|b| b.vehicle.stop_requested()),
                 time: self.clock.time,
                 weekday: self.clock.weekday(),
                 date: self.clock.date_code(),
@@ -845,8 +852,9 @@ impl App {
                     .or(self.session.timetable_book.as_ref()),
                 self.clock.time,
             );
+            let driven = self.net.driven(self.player.as_ref());
             crate::telemetry::publish(
-                self.player.as_ref(),
+                driven,
                 self.session.duty.as_ref(),
                 self.session.humans.as_ref(),
                 self.paused,
@@ -902,7 +910,7 @@ impl App {
                 light: self.settings.is_light_theme(),
                 glass: look.glass,
                 delay_box: look.delay_box,
-                speed: self.player.as_ref().map_or(0.0, speed_kmh),
+                speed: driven.map_or(0.0, |b| b.speed.abs()),
                 stop_distance: nav_shown.and_then(|n| n.next_stop_distance()),
                 sizes: self.settings.hud_sizes,
                 places: look.places,
@@ -993,7 +1001,7 @@ impl App {
                 info: ((self.menus.info_bar || arrange) && !covered).then(|| {
                     info_line(
                         &self.clock,
-                        self.player.as_ref(),
+                        driven,
                         self.session.duty.as_ref(),
                         self.session.humans.as_ref().map(|h| h.riding()),
                         self.session.career.metres,
@@ -1040,10 +1048,6 @@ impl App {
             ui.draw_at(r, scene, &frame, dt, hud[0]);
         }
     }
-}
-
-fn speed_kmh(p: &crate::player::Player) -> f32 {
-    p.vehicle.physics.velocity_kmh().abs()
 }
 
 /// The passenger's ticket information, in the order it is asked for, paid and owed. A hint

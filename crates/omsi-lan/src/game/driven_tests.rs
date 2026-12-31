@@ -121,3 +121,36 @@ fn what_is_seen_of_a_bus_is_told_and_not_its_inner_workings() {
     };
     assert_eq!(seen(&mut game, 1, &vars, &table), [1, 3]);
 }
+
+#[test]
+fn what_is_shown_is_the_bus_our_player_drives() {
+    use crate::control::Word;
+    use crate::shared_wheel::{Driven, SharedWheel};
+    let own = bus().vehicle;
+    let mut game = LanGame::default();
+    let mut theirs = bus();
+    theirs.last = Pose {
+        speed_kmh: 43.0,
+        passengers: 7,
+        line: " 100 ".into(),
+        destination: "Zoo".into(),
+        ..Default::default()
+    };
+    game.remotes.insert(3, theirs);
+    let mut w = SharedWheel::default();
+    let shown = |w: &SharedWheel| {
+        let d: Driven = w.driven(&game, Some(&own)).unwrap();
+        (d.speed, d.riding(Some(2)), d.signs(), d.theirs.is_some())
+    };
+    let ours = (0.0, Some(2), None, false);
+    assert_eq!(shown(&w), ours);
+    // being offered their bus, one still drives the own one
+    w.hear(None, 3, Word::Offer, 9);
+    assert_eq!(shown(&w), ours);
+    w.answer(None, true);
+    w.hear(None, 3, Word::Go, 9);
+    let signs = Some(("100".to_string(), "Zoo".to_string()));
+    assert_eq!(shown(&w), (43.0, Some(7), signs, true));
+    w.hear(None, 3, Word::End, 9);
+    assert_eq!(shown(&w), ours);
+}
