@@ -64,7 +64,7 @@ fn writer() -> &'static Option<Sender<Vec<u8>>> {
 /// Called every frame; hands the writer a JSON at most twice a second, while the file is
 /// wanted (see the module).
 pub fn publish(
-    player: Option<&crate::player::Player>,
+    bus: Option<omsi_lan::shared_wheel::Driven>,
     duty: Option<&PlayerDuty>,
     humans: Option<&crate::humans::Humans>,
     paused: bool,
@@ -97,20 +97,21 @@ pub fn publish(
         // the timetable (AI) buses on the road: for the gaps to the buses ahead and behind
         "ai_buses": schedule.map(|s| s.telemetry_ai(traffic)).unwrap_or(serde_json::Value::Array(Vec::new())),
     });
-    if let Some(pl) = player {
-        let pos = pl.vehicle.position;
+    if let Some(bus) = bus {
+        let pos = bus.vehicle.position;
         let ts = omsi_map::tile_size();
         let (tx_, ty_) = ((pos.x / ts).floor(), (pos.y / ts).floor());
         v["player"] = serde_json::json!({
             "x": pos.x, "y": pos.y, "z": pos.z,
             "tile_x": tx_ as i64, "tile_y": ty_ as i64,
             "local_x": pos.x - tx_ * ts, "local_y": pos.y - ty_ * ts,
-            "heading": pl.vehicle.heading,
-            "speed_kmh": pl.vehicle.physics.velocity_kmh(),
-            "delay_s": pl.vehicle.host.tt_delay,
-            "passengers": humans.map(|h| h.riding()),
+            "heading": bus.vehicle.heading,
+            "speed_kmh": bus.speed,
+            "delay_s": bus.vehicle.host.tt_delay,
+            "passengers": bus.riding(humans.map(|h| h.riding())),
         });
-        if let Some(d) = duty {
+        // (the duty is the own bus's)
+        if let Some(d) = duty.filter(|_| bus.theirs.is_none()) {
             if let Some(trip) = d.trips.get(d.trip_index) {
                 let stops: Vec<serde_json::Value> = trip
                     .stops

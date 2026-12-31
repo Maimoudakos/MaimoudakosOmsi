@@ -1,6 +1,7 @@
 //! The window's events: winit's `ApplicationHandler` for `App`.
 
 mod timetable;
+use omsi_lan::shared_wheel::Driven;
 use timetable::timetable_rows;
 
 /// Mirror pictures drawn per second at most, all mirrors together (see the redraw).
@@ -920,8 +921,7 @@ impl App {
 }
 
 /// What the bus's badge on the maps says: its plate, else its line, else its number.
-pub(crate) fn map_badge(p: &Player, line: Option<&str>) -> String {
-    let v = &p.vehicle;
+pub(crate) fn map_badge(v: &omsi_sim::VehicleInstance, line: Option<&str>) -> String {
     let plate = v.ty.program.str_var("ident");
     let plate = plate.and_then(|i| v.state.str_vars.get(i as usize));
     let number = v.number();
@@ -934,18 +934,6 @@ pub(crate) fn map_badge(p: &Player, line: Option<&str>) -> String {
     .find(|s| !s.is_empty())
     .unwrap_or_default()
     .to_string()
-}
-
-/// The outside air from the weather and the cabin air the vehicle scripts/engine maintain.
-/// OMSI exposes both to every bus as Weather_Temperature and Cabinair_Temp.
-pub(crate) fn vehicle_temperatures(p: &Player) -> (f32, f32) {
-    let outside = p.vehicle.host.temperature;
-    let inside = p
-        .vehicle
-        .var("Cabinair_Temp")
-        .filter(|v| v.is_finite())
-        .unwrap_or_else(|| outside.clamp(18.0, 25.0));
-    (outside, inside)
 }
 
 #[derive(Default)]
@@ -1084,7 +1072,7 @@ fn thin_info_bar(data: InfoLineData, navigator: bool) -> crate::ui::InfoBar {
 /// The information bar's driving details and vehicle data, kept as translated labels and live values.
 fn info_line(
     clock: &omsi_sim::SimClock,
-    player: Option<&Player>,
+    bus: Option<Driven>,
     duty: Option<&crate::schedule::PlayerDuty>,
     passengers: Option<usize>,
     metres: f64,
@@ -1096,53 +1084,48 @@ fn info_line(
         time: crate::units::ClockFormat::now().time(t, true),
         ..Default::default()
     };
-    if let Some(p) = player {
-        data.speed =
-            Some(crate::units::Units::now().speed_text(p.vehicle.physics.velocity_kmh().abs()));
+    if let Some(bus) = bus {
+        let v = bus.vehicle;
+        data.speed = Some(crate::units::Units::now().speed_text(bus.speed.abs()));
         // the road's speed limit, as the navigator's top bar has it (#2476: its sign there is small)
         data.speed_limit = speed_limit.map(|v| {
             let u = crate::units::Units::now();
             format!("{:.0}", u.speed_limit(v))
         });
         // a stop asked for, as OMSI's Shift+Z overlay says (#1767: seen from outside too)
-        data.stop_requested = p.vehicle.stop_requested();
+        data.stop_requested = v.stop_requested();
         data.distance = Some(distance_driven(metres));
         // the bus's whole mileage, as OMSI's Shift+Z overlay reads it ("Mileometer", the
         // `kmcounter_*` the cockpit shows, whole kilometres and the metres of the fraction)
-        data.odometer = p
-            .vehicle
-            .var("kmcounter_km")
-            .filter(|v| v.is_finite())
-            .map(|km| {
-                odometer_value(
-                    km as f64 + p.vehicle.var("kmcounter_m").unwrap_or(0.0) as f64 / 1000.0,
-                )
-            });
-        let (outside, inside) = vehicle_temperatures(p);
+        data.odometer = v.var("kmcounter_km").filter(|km| km.is_finite()).map(|km| {
+            odometer_value(km as f64 + v.var("kmcounter_m").unwrap_or(0.0) as f64 / 1000.0)
+        });
+        let (outside, inside) = bus.temperatures();
         let u = crate::units::Units::now();
         data.temperatures = Some((u.temperature(outside), u.temperature(inside)));
         // how many are aboard right now, out of the bus's places (None: the passengers are
         // switched off for this drive, so there is nothing to count)
-        data.passengers = passengers.map(|n| {
+        data.passengers = bus.riding(passengers).map(|n| {
             (
                 if n == 1 { "Passenger" } else { "Passengers" },
-                passenger_count(n, passenger_capacity(&p.vehicle)),
+                passenger_count(n, passenger_capacity(v)),
             )
         });
         // the tank as the bus's script says it (OMSI's RL_TankContent: tank_percent)
-        let charge = p.vehicle.charge();
+        let charge = v.charge();
         data.battery = charge.map(|c| c.level);
-        data.fuel = p
-            .vehicle
+        data.fuel = v
             .var("tank_percent")
             .filter(|v| v.is_finite() && charge.is_none_or(|c| c.hybrid))
             .map(|tank| tank.clamp(0.0, 1.0));
-        if let Some(d) = duty {
+        // (the duty is that of the own bus, which stands)
+        data.route = bus.signs();
+        if let Some(d) = duty.filter(|_| bus.theirs.is_none()) {
             if let Some(trip) = d.trips.get(d.trip_index) {
                 data.route = Some((trip.line.trim().to_string(), route_end(trip).to_string()));
                 let next = omsi_sim::timetable_run::next_calling_stop(&trip.stops, d.next_stop);
                 data.next_stop = trip.stops.get(next).map(|s| s.name.trim().to_string());
-                let delay = p.vehicle.host.tt_delay;
+                let delay = v.host.tt_delay;
                 data.delay = Some(format!(
                     "{}{}:{:02}",
                     if delay < 0.0 { "-" } else { "+" },
@@ -1223,7 +1206,58 @@ mod governor_tests {
 
 #[cfg(test)]
 mod info_tests {
-    use super::{distance_driven, odometer_value, passenger_count};
+    use super::{Driven, InfoLook, distance_driven, info_line, odometer_value, passenger_count};
+
+    #[test]
+    fn the_bar_shows_the_bus_driven_and_not_the_one_left_standing() {
+        crate::with_test_language("ENG", || {
+            let bus = |km: f32, tank: f32, stop: f32| {
+                let vars = "kmcounter_km\ntank_percent\nhaltewunsch\nCabinair_Temp\n";
+                let script = "{trigger:stop}\n1 (S.L.haltewunsch)\n{end}\n";
+                let mut v = crate::schedule::tests::script_test_vehicle(script, vars, "");
+                v.set_var("kmcounter_km", km);
+                v.set_var("tank_percent", tank);
+                v.set_var("haltewunsch", stop);
+                v.set_var("Cabinair_Temp", km / 10.0);
+                v
+            };
+            let (own, other) = (bus(100.0, 0.9, 0.0), bus(230.0, 0.4, 1.0));
+            let pose = omsi_net::Pose {
+                speed_kmh: 47.0,
+                passengers: 12,
+                line: "M29".into(),
+                destination: "Hermannplatz".into(),
+                ..Default::default()
+            };
+            let theirs = Driven {
+                vehicle: &other,
+                speed: pose.speed_kmh,
+                theirs: Some(&pose),
+            };
+            let look = InfoLook {
+                hud: crate::ui::HudLook {
+                    detailed: true,
+                    glass: false,
+                    ..Default::default()
+                },
+                navigator_texts: false,
+            };
+            let clock = omsi_sim::SimClock::default();
+            let shown = |bus: Driven| {
+                let info = info_line(&clock, Some(bus), None, Some(3), 0.0, None, look);
+                format!("{info:?}")
+            };
+            let (a, b) = (shown(Driven::own(&own)), shown(theirs));
+            for text in ["0 km/h", "100.0 km", "\"3\"", "10"] {
+                assert!(a.contains(text), "{text}: {a}");
+            }
+            for text in ["47 km/h", "230.0 km", "\"12\"", "M29", "Hermannplatz", "23"] {
+                assert!(b.contains(text), "{text}: {b}");
+            }
+            assert!(b.contains("Stop requested") && !a.contains("Stop requested"));
+            assert!(a.contains("0.9") && b.contains("0.4"), "the tank: {a} {b}");
+        });
+    }
 
     #[test]
     fn the_distance_driven_is_written_in_kilometres() {

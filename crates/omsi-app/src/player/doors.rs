@@ -249,12 +249,11 @@ impl Player {
     /// close the ones open when any is (leaving the others as they are) and else open them
     /// all; the door release switch (`bus_dooraft` of the Berlin buses) is not a door then.
     pub(crate) fn door_key(&mut self, n: usize) -> Vec<String> {
-        if self.wheel.away() {
-            let name = match n {
-                0 => "doors_all".to_string(),
-                n => format!("door_{n}"),
-            };
-            self.wheel.sent(&name, true);
+        let name = match n {
+            0 => "doors_all".to_string(),
+            n => format!("door_{n}"),
+        };
+        if self.wheel.sent(&name, true) {
             return vec![name];
         }
         let groups = &self.door_groups;

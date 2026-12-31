@@ -251,14 +251,8 @@ impl App {
         }
         let x = analog.steering.take().filter(|x| *x != 0.0 && !self.paused);
         if let (Some(x), Some(p)) = (x, self.player.as_mut()) {
-            let now = &p.vehicle.physics;
-            p.axes.steering = wheel_after_stick(
-                now.controls.steering,
-                x,
-                now.velocity_kmh() as f32,
-                self.settings.pad_steer_speed,
-                dt,
-            );
+            let (now, kmh) = p.wheel_now();
+            p.axes.steering = wheel_after_stick(now, x, kmh, self.settings.pad_steer_speed, dt);
             p.axes.centering = false;
         }
     }
@@ -306,8 +300,7 @@ impl App {
         } else if let Some((x, p)) =
             stick.filter(|(x, p)| !keys_steer_over_idle_stick(*x, p.axes.steering))
         {
-            let now = p.vehicle.physics.controls.steering;
-            let kmh = p.vehicle.physics.velocity_kmh() as f32;
+            let (now, kmh) = p.wheel_now();
             self.input.pad_kmh =
                 crate::controllers::smooth_toward(self.input.pad_kmh, kmh, dt, 0.4);
             let target = crate::controllers::gamepad_steering(x, self.input.pad_kmh);
@@ -329,8 +322,7 @@ impl App {
                 analog.steering = None;
             }
             // (the stick picks up from where the wheel is, at the bus's speed)
-            self.input.pad_steer_target = p.vehicle.physics.controls.steering;
-            self.input.pad_kmh = p.vehicle.physics.velocity_kmh() as f32;
+            (self.input.pad_steer_target, self.input.pad_kmh) = p.wheel_now();
         }
         // (in every view of the bus - driver, outside, passenger and the map camera -
         // as in OMSI, where switching the camera leaves the mouse steering on: its
@@ -368,11 +360,7 @@ impl App {
             // (the speed the divisor takes, smoothed over 0.4 s: the bus's own speed
             // trembles by fractions of a km/h from frame to frame on its springs and
             // tyres, and at 30 km/h the wheel twitched with it by itself)
-            let raw_kmh = self
-                .player
-                .as_ref()
-                .map(|p| p.vehicle.physics.velocity_kmh())
-                .unwrap_or(0.0);
+            let raw_kmh = self.player.as_ref().map_or(0.0, |p| p.wheel_now().1);
             let k_v = 1.0 - (-dt / 0.4).exp();
             self.input.mouse_kmh += (raw_kmh - self.input.mouse_kmh) * k_v;
             let kmh = self.input.mouse_kmh;

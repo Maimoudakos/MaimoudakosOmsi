@@ -1177,10 +1177,8 @@ impl App {
                     self.perf.frames as f32 / secs
                 );
             }
-            let speed = self
-                .player
-                .as_ref()
-                .map(|p| format!(" - {:.0} km/h", p.vehicle.physics.velocity_kmh()))
+            let speed = (self.net.driven(self.player.as_ref()))
+                .map(|b| format!(" - {:.0} km/h", b.speed))
                 .unwrap_or_default();
             self.perf.fps = self.perf.frames as f32;
             let title = format!(

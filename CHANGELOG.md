@@ -11,8 +11,12 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 - **Let another player drive your bus**: with a player in your bus, pick "Let them drive my bus" on their page of
   the player list. Their pedals, wheel and keys then work your bus, while your game goes on running it and
   their own bus stands braked. They see from the driver's seat, with its mirrors, and work the switches of the
-  dashboard with the mouse. Your brake always works, and the same page takes the wheel back at once; if
-  their connection fails, the bus brakes by itself. Everybody involved needs this version, the host too.
+  dashboard with the mouse. The driver's seat, the pedals and the switches are theirs meanwhile: you stand
+  beside the seat, and are back in it once the same page has taken the wheel back, which works at once; if
+  their connection fails, the bus brakes by itself. A player in your bus can also ask for its wheel ("Ask to
+  drive their bus" on your page of their list), and you let them or not. The speed, the information bar and the
+  navigator show the bus you drive, and the driver's camera keys work in it. Everybody involved needs this
+  version, the host too.
 - **Passengers ask the driver** (off by default): now and then somebody getting on asks whether the bus stops
   where they are going, when it gets there or whether it is the right way. Answer with a click or a key; a
   wrong answer annoys them or leaves them behind.

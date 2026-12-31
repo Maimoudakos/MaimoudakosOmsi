@@ -505,12 +505,11 @@ impl Player {
     }
 
     pub(crate) fn toggle_indicator(&mut self, want: u8) {
-        if self.wheel.away() {
-            self.wheel.sent_tap(match want {
-                1 => "blinker_left_toggle",
-                2 => "blinker_right_toggle",
-                _ => "blinker_warn_toggle",
-            });
+        if self.wheel.sent_tap(match want {
+            1 => "blinker_left_toggle",
+            2 => "blinker_right_toggle",
+            _ => "blinker_warn_toggle",
+        }) {
             return;
         }
         let lever = indicator_lever(|n| self.vehicle.var(n));
@@ -1282,7 +1281,10 @@ impl Player {
         traction: f32,
         allow_physical_wheel: bool,
     ) {
+        // (the bus's own doing, whoever drives it)
+        let was = self.wheel.let_in(true);
         self.tick_startup(dt);
+        self.wheel.let_in(was);
         self.tick_auto_drag(dt);
         // (the script's trigger only, as Omsi.exe calls it: no alias, no log line a frame)
         for name in self.held_repeat.due() {

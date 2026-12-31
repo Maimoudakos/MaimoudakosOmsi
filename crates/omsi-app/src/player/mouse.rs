@@ -376,6 +376,9 @@ impl Player {
     }
 
     pub(crate) fn click(&mut self, origin: DVec3, dir: Vec3, spread: f32) -> Option<usize> {
+        if self.wheel.shut() {
+            return None;
+        }
         // (the switch another player holds is out of their hand)
         self.wheel.hand = None;
         match self.pick_click(origin, dir, spread) {
@@ -491,7 +494,7 @@ impl Player {
     /// movement in `mouse_x` / `mouse_y`, which is how the rotary knobs, the sun blind, the
     /// driver's window and the ignition key are operated.
     pub(crate) fn drag(&mut self, dx: f32, dy: f32) {
-        if self.wheel.drag(dx, dy) {
+        if self.wheel.drag(dx, dy) || self.wheel.shut() {
             return;
         }
         // A click waiting for its frame takes the motion that comes after it (it is dragged
@@ -541,7 +544,10 @@ impl Player {
     /// One notch of the mouse wheel over a switch: `<event>_drag` with the notch as the
     /// movement, and the `_off` the script expects when the hand lets go again.
     pub(crate) fn wheel(&mut self, origin: DVec3, dir: Vec3, spread: f32, amount: f32) {
-        let Some(i) = self.pick(origin, dir, spread) else {
+        let Some(i) = self
+            .pick(origin, dir, spread)
+            .filter(|_| !self.wheel.shut())
+        else {
             return;
         };
         let Some(ev) = self.vehicle.ty.model.meshes[self.vehicle.ty.meshes[i].def_index]
@@ -568,6 +574,9 @@ impl Player {
     /// momentary switch stays where the hand left it (a pedal held down for the steering
     /// column's adjustment, #769) until it is clicked and let go again.
     pub(crate) fn release_keeping(&mut self) {
+        if self.wheel.shut() {
+            return;
+        }
         self.wheel.let_go(true);
         if let Some(i) = self.pressed_mesh.take() {
             let def = &self.vehicle.ty.model.meshes[self.vehicle.ty.meshes[i].def_index];
@@ -616,6 +625,10 @@ impl Player {
     }
 
     fn release_mouse(&mut self, allow_auto_drag: bool) {
+        // (a switch held now is held by another player, who drives this bus)
+        if self.wheel.shut() {
+            return;
+        }
         self.wheel.let_go(false);
         if let Some(click) = self.unframed_click.as_mut() {
             click.let_go(allow_auto_drag);

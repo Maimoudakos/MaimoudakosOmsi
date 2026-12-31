@@ -270,7 +270,7 @@ pub(crate) fn items(app: &App, kind: &ListKind) -> Vec<(String, String)> {
                         )
                     });
                 }
-                for (text, does) in app.net.wheel.lines(p.id, aboard) {
+                for (text, does) in app.wheel_lines(p.id) {
                     out.push((tr(text), format!("wheel {does} {}", t.tag())));
                 }
             }
