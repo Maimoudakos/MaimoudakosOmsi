@@ -116,6 +116,22 @@ impl PlayClock {
         self.at = Some((t, now));
         t
     }
+
+    /// The same for a moment `want` that itself wavers by some milliseconds from frame to
+    /// frame, as one worked out of how far apart the last states are: a small difference is
+    /// made up over `EASE`, not at the full few per cent now one way and now the other.
+    pub fn ease(&mut self, now: f64, want: f64, snap: f64) -> f64 {
+        /// (s)
+        const EASE: f64 = 0.5;
+        let want = match self.at {
+            Some((t, then)) if (want - t - (now - then)).abs() <= snap => {
+                let d = (now - then).max(0.0);
+                t + d + (want - t - d) * (d / EASE).min(1.0)
+            }
+            _ => want,
+        };
+        self.step(now, want, snap)
+    }
 }
 
 pub fn lerp_angle(a: f64, b: f64, t: f64) -> f64 {

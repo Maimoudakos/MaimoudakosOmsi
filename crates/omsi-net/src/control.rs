@@ -35,9 +35,9 @@ use std::collections::VecDeque;
 pub const MAGIC: u8 = 0xBF;
 /// Inputs, and answers, a second.
 pub const RATE: f32 = 60.0;
-/// (an owner sends the answer and the parts; with room for a link that stalled and delivers at
-/// once)
-pub(crate) const CONTROL_RATE: (f32, f32) = (150.0, 180.0);
+/// (a player who drives another's bus while their own is driven sends the input, the answer
+/// and the parts, each `RATE` times; with room for a link that stalled and delivers at once)
+pub(crate) const CONTROL_RATE: (f32, f32) = (4.0 * RATE, 5.0 * RATE);
 const HEAD: usize = 16;
 const DRIVE_HEAD: usize = 37;
 const REPLY_HEAD: usize = 28;
@@ -398,10 +398,35 @@ impl Inbox {
     }
 }
 
+/// When the state of a driven bus is due: once for each step of the simulation that moved it,
+/// `RATE` a second. Sent by the clock alone, at more frames a second than steps, one step went
+/// twice and another not at all.
+#[derive(Default)]
+pub struct Pace {
+    since: f32,
+    /// The moment of the last one sent.
+    stamp: u32,
+}
+
+impl Pace {
+    /// A frame of `dt` seconds, the bus being where it was at `stamp`.
+    pub fn due(&mut self, dt: f32, stamp: u32) -> bool {
+        self.since += dt;
+        // (the same step's moment comes out a millisecond apart from frame to frame; a bus
+        // that stands still in a pause is told of as well)
+        let moved = stamp.abs_diff(self.stamp) > 2 && self.since > 0.4 / RATE;
+        let due = moved || self.since > 2.0 / RATE;
+        if due {
+            (self.since, self.stamp) = (0.0, stamp);
+        }
+        due
+    }
+}
+
 /// What the session sends of all this by itself, once told.
 #[derive(Default)]
 pub(crate) struct Sending {
-    due: f32,
+    pace: Pace,
     seq: u16,
     /// The driver of our bus, the lending's number, and the answer to them.
     driver: Option<(u32, u32, Reply)>,
@@ -450,7 +475,7 @@ impl LanSession {
         };
         let mut out = std::mem::take(&mut self.control.out);
         head(&mut out, 2, self.my_id, to, epoch);
-        out.extend(self.stamp_ms().max(1).to_le_bytes());
+        out.extend(self.own_stamp_ms().to_le_bytes());
         out.extend(table.to_le_bytes());
         out.extend([whole as u8, self.control.moving.out.len() as u8]);
         for (index, value) in &self.control.moving.out {
@@ -479,17 +504,16 @@ impl LanSession {
     /// The state of our bus for the one who drives it, stamped as `send_own` stamps it.
     pub(super) fn control_tick(&mut self, dt: f32, mine: &Pose) {
         let Some((to, epoch, reply)) = self.control.driver else {
-            self.control.due = 0.0;
+            self.control.pace = Pace::default();
             return;
         };
-        self.control.due += dt;
-        if self.control.due + 1.0e-3 < 1.0 / RATE {
+        let stamp = self.own_stamp_ms();
+        if !self.control.pace.due(dt, stamp) {
             return;
         }
-        self.control.due = (self.control.due - 1.0 / RATE).clamp(0.0, 1.0 / RATE);
         let mut p = mine.clone();
         p.id = self.my_id;
-        p.sent_ms = self.stamp_ms().max(1);
+        p.sent_ms = stamp;
         // (numbered apart: the host thins the ordinary ones out by their numbers)
         self.control.seq = self.control.seq.wrapping_add(1);
         let state = wire::encode_state(&p, PROTOCOL as u8, self.control.seq);

@@ -581,8 +581,8 @@ fn animation_snapshots_keep_owner_timestamps_when_relayed_between_clients() {
         find(s[2], 200.0).is_some() && find(s[1], 100.0).is_some()
     });
     assert!(a.connected && b.connected);
-    a.frame_ms = Some(1234.0);
-    host.frame_ms = Some(5678.0);
+    a.frame = frame_clock::FrameClock::at(1234.0);
+    host.frame = frame_clock::FrameClock::at(5678.0);
     a.send_animation_vars(99, &[(5, 0.25)], 0.1);
     host.send_animation_vars(99, &[(5, 0.75)], 0.1);
     let mut received = [false; 3];
@@ -1738,6 +1738,7 @@ mod connections;
 mod interest;
 mod lifecycle;
 mod relay;
+mod stamps;
 mod traffic;
 mod voice;
 

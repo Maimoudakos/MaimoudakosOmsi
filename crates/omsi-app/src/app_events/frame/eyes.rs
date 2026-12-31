@@ -119,6 +119,24 @@ impl App {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_lan_is_told_how_long_ago_our_bus_was_where_it_is() {
+        use clap::Parser;
+        let mut app =
+            crate::assemble_app(crate::Args::parse_from(["openomsi"]), Default::default());
+        let host = omsi_net::LanSession::host(0, "host", Default::default(), false).unwrap();
+        app.net.lan = Some(host);
+        app.fixed_tick.step.advance(0.0297);
+        app.frame_lan(0.0297);
+        let lan = app.net.lan.as_ref().unwrap();
+        // (a tick of 16.7 ms, and 13 since)
+        let ago = lan.stamp_ms() as i64 - lan.own_stamp_ms() as i64;
+        assert!(
+            (12..=13).contains(&ago) || lan.own_stamp_ms() == 1,
+            "{ago} ms"
+        );
+    }
+
     fn cam(x: f64, yaw: f32) -> Camera {
         Camera {
             position: glam::DVec3::new(x, 0.0, 1.6),

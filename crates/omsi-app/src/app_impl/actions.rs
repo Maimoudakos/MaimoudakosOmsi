@@ -603,7 +603,9 @@ impl App {
                 if self.input.headlight_flash_active {
                     return true;
                 }
-                if let Some(p) = self.player.as_mut().filter(|p| !p.wheel.shut()) {
+                if let Some(p) =
+                    (self.player.as_mut()).filter(|p| !p.wheel.shut() || p.wheel.away())
+                {
                     self.input.headlight_flash_active = true;
                     p.high_beam_flash(true);
                 }

@@ -123,14 +123,18 @@ impl PoseTrack {
     /// Their state as it was a moment ago (`MARGIN`): between the two states around that
     /// moment, or carried on from the last one along its way for a short while. None without
     /// stamped states (an older game).
-    pub fn interpolated(&mut self) -> Option<Pose> {
+    ///
+    /// `now`: the frame's moment on our clock (s), which goes on as evenly as the frames do
+    /// (`omsi_net::frame_clock`). By the wall clock where the frame happened to get here, the
+    /// bus went a little too far in one frame and too short in the next.
+    pub fn interpolated(&mut self, now: f64) -> Option<Pose> {
         self.animation_time = None;
         // (`OMSI_NO_INTERP=1`: the old way, for comparing)
         static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if *OFF.get_or_init(|| omsi_cfg::flags::OMSI_NO_INTERP.is_set()) {
             return None;
         }
-        self.interpolated_at(lan_now())
+        self.interpolated_at(now)
     }
 
     fn interpolated_at(&mut self, now: f64) -> Option<Pose> {
@@ -155,10 +159,10 @@ impl PoseTrack {
         // again when that one was no longer among the last four - the bus jumped)
         // (a state later than the next is due is as good as lost: nothing waits for it)
         let delay = (gap + self.late.min(gap) + MARGIN).min(0.45);
-        let t = self.play.step(now, now - off - delay, 0.5);
+        let t = self.play.ease(now, now - off - delay, 0.5);
         // (the animations need two of their samples: the bus drawn as late stood 0.22 s back)
         let animated = now - off - delay.max(self.min_delay);
-        self.animation_time = Some(self.animation_play.step(now, animated, 0.5));
+        self.animation_time = Some(self.animation_play.ease(now, animated, 0.5));
         let k = self.samples.iter().rposition(|(st, _)| *st <= t);
         let Some(k) = k else {
             return self.samples.front().map(|x| x.1.clone());
@@ -298,6 +302,8 @@ impl PoseTrack {
     }
 }
 
+#[cfg(test)]
+mod aboard;
 #[cfg(test)]
 mod playback;
 

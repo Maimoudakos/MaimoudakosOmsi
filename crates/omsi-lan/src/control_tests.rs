@@ -160,7 +160,7 @@ fn a_driver_who_stays_away_loses_the_bus_and_what_comes_late_moves_nothing() {
     assert!(t.own.axes().is_none());
     // nor does an old yes start the new one, or an old end stop it
     assert_eq!(t.own.hear(DRIVER, Word::Yes, n), None);
-    assert_eq!(t.own.hear(DRIVER, Word::End, n), None);
+    assert_eq!(t.own.hear(DRIVER, Word::Leave, n), None);
     assert_eq!(t.own.peer(), Some(DRIVER));
     // and nobody else's yes
     let now = n + 2;
@@ -207,4 +207,33 @@ fn the_driver_gets_up_and_the_lines_read_back() {
     ] {
         assert_eq!(parse(bad), None, "{bad}");
     }
+}
+
+#[test]
+fn two_lendings_of_one_number_the_two_ways_end_apart() {
+    // (both games number from the time of day: begun in one second, they count alike)
+    let mut own = Lending {
+        n: 6,
+        ..Default::default()
+    };
+    assert!(own.offer(DRIVER));
+    own.hear(DRIVER, Word::Yes, 7);
+    let mut drv = Borrowing::default();
+    drv.hear(DRIVER, Word::Offer, 7);
+    drv.answer(true);
+    assert_eq!(drv.hear(DRIVER, Word::Go, 7), Some(News::Driving(DRIVER)));
+    // the other's end of theirs, and them getting up from ours
+    assert_eq!(own.hear(DRIVER, Word::End, 7), None);
+    assert_eq!(drv.hear(DRIVER, Word::Leave, 7), None);
+    assert!(drv.driving() && own.driver() == Some(DRIVER));
+    assert_eq!(own.hear(DRIVER, Word::Leave, 7), Some(News::Ended(DRIVER)));
+    assert_eq!(drv.hear(DRIVER, Word::End, 7), Some(News::Ended(DRIVER)));
+    // each says its own word
+    own.offer(DRIVER);
+    own.end();
+    let said = |told: Told| told.say.into_iter().map(|s| s.1).collect::<Vec<_>>();
+    assert_eq!(said(own.step(1.0)), ["drive end 8"]);
+    drv.hear(DRIVER, Word::Offer, 9);
+    drv.end();
+    assert_eq!(said(drv.step(1.0, Axes::default()).0), ["drive leave 9"]);
 }

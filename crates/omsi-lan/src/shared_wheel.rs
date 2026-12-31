@@ -139,15 +139,25 @@ impl Away {
 }
 
 impl Wheel {
-    /// This player drives another's bus.
+    /// What this player does now is done to another's bus, which they drive. (While that bus's
+    /// player drives this one, what comes from there is still done here: `let_in`.)
     pub fn away(&self) -> bool {
-        self.lent.is_some()
+        self.lent.is_some() && !self.let_in
+    }
+
+    fn there(&mut self) -> Option<&mut Away> {
+        self.lent.as_mut().filter(|_| !self.let_in)
+    }
+
+    /// Nobody of this game works the bus now, and nobody else: its player is at another's.
+    pub fn left_alone(&self) -> bool {
+        self.lent.is_some() && self.afar.is_none()
     }
 
     /// The switch goes to the bus driven when that is another player's, and nowhere while
     /// another drives this one. False: it is ours.
     pub fn sent(&mut self, name: &str, down: bool) -> bool {
-        match self.lent.as_mut() {
+        match self.there() {
             Some(l) => l.work(name, down),
             None => return self.keeps_out(name, down),
         }
@@ -207,7 +217,7 @@ impl Wheel {
     pub fn grab(&mut self, part: Option<usize>, event: &str) -> bool {
         self.let_go(false);
         let name = Hand::Hold(part, event).name();
-        let Some(l) = self.lent.as_mut().filter(|_| name.len() <= MAX_NAME) else {
+        let Some(l) = self.there().filter(|_| name.len() <= MAX_NAME) else {
             return false;
         };
         l.work(&name, true);
@@ -217,7 +227,7 @@ impl Wheel {
 
     /// The mouse moved with that switch held. False: this player drives their own bus.
     pub fn drag(&mut self, dx: f32, dy: f32) -> bool {
-        if let Some((_, moved, _)) = self.lent.as_mut().and_then(|l| l.mouse.as_mut()) {
+        if let Some((_, moved, _)) = self.there().and_then(|l| l.mouse.as_mut()) {
             *moved = (moved.0 + dx, moved.1 + dy);
         }
         self.away()
@@ -225,7 +235,7 @@ impl Wheel {
 
     /// The mouse lets that switch go; `keep`: and leaves it pressed.
     pub fn let_go(&mut self, keep: bool) {
-        let Some(l) = self.lent.as_mut() else { return };
+        let Some(l) = self.there() else { return };
         l.send_moved();
         let Some((name, ..)) = l.mouse.take() else {
             return;
@@ -241,7 +251,7 @@ impl Wheel {
     /// A notch of the mouse wheel over a switch of the bus driven.
     pub fn notch(&mut self, by: f32, event: &str) {
         let hand = Hand::Notch(by, event);
-        if let Some(l) = self.lent.as_mut().filter(|_| hand.name().len() <= MAX_NAME) {
+        if let Some(l) = self.there().filter(|_| hand.name().len() <= MAX_NAME) {
             l.say(hand);
         }
     }
@@ -256,7 +266,7 @@ impl Wheel {
     /// Back at the own wheel.
     pub fn drive_own(&mut self) {
         if self.lent.take().is_some() {
-            self.hold(1.0);
+            self.hold(self.hold.as_ref().map_or(1.0, |h| h.brake));
         }
     }
 
@@ -307,10 +317,18 @@ impl Wheel {
                     l.send_moved();
                 }
             }
-            return (0.0, 1.0);
         }
+        // (each bus has its own driver: theirs may be at the wheel of this one meanwhile)
         if let Some(a) = self.afar {
             return (a.throttle, a.brake);
+        }
+        if self.lent.is_some() {
+            // (given back while it was moving: braked as it is with its player at the wheel)
+            let brake = self.hold.as_mut().map_or(1.0, |h| {
+                h.brake = (h.brake + dt / BRAKING).min(1.0);
+                h.brake
+            });
+            return (0.0, brake);
         }
         if let Some(h) = self.hold.as_mut() {
             let mut pressed = false;
@@ -417,9 +435,8 @@ fn say(lan: &mut LanSession, told: &Told) {
 impl SharedWheel {
     /// Offer the wheel of our bus `bus` to player `to`, who may have asked for it.
     pub fn offer(&mut self, lan: Option<&mut LanSession>, to: u32, bus: Option<u64>) {
-        if bus.is_some() && self.borrowing.owner().is_none() && self.lending.offer(to) {
+        if bus.is_some() && self.lending.offer(to) {
             self.bus = bus;
-            self.asking.stop();
             let told = self.asking.answer(Some(to));
             if let Some(lan) = lan {
                 say(lan, &told);
@@ -479,10 +496,8 @@ impl SharedWheel {
         if matches!(word, Word::Ask | Word::Deny) {
             let mut told = self.asking.hear(from, word, n);
             let lent = self.lending.peer();
-            if told.news == Some(News::Wanted(from))
-                && (lent.is_some() || self.borrowing.owner().is_some())
-            {
-                // (one wheel at a time; and they are being offered it already)
+            if told.news == Some(News::Wanted(from)) && lent.is_some() {
+                // (a bus has one driver; and they are being offered it already)
                 told = self.asking.answer_one(from, lent == Some(from));
             }
             if let Some(lan) = lan {
@@ -494,7 +509,7 @@ impl SharedWheel {
             };
         }
         let ours = match word {
-            Word::Yes | Word::No | Word::End => self.lending.hear(from, word, n),
+            Word::Yes | Word::No | Word::Leave => self.lending.hear(from, word, n),
             _ => None,
         };
         let theirs = match word {
@@ -537,7 +552,7 @@ impl SharedWheel {
         if let Some(owner) = self.asking.of() {
             let away = frame.aboard != Some(owner);
             self.out_of_bus = if away { self.out_of_bus + dt } else { 0.0 };
-            let busy = self.borrowing.owner().is_some() || self.lending.peer().is_some();
+            let busy = self.borrowing.owner().is_some();
             if self.out_of_bus > LEFT || frame.bus.is_none() || busy {
                 self.asking.stop();
             }
@@ -568,11 +583,12 @@ impl SharedWheel {
     /// The player list's lines about player `id` and a wheel: the text, and what it does.
     /// `aboard`: they are in our bus; `theirs`: we are in one of theirs that we can drive.
     pub fn lines(&self, id: u32, aboard: bool, theirs: bool) -> Vec<(&'static str, &'static str)> {
+        // (the two buses go their own ways: neither's lines hang on the other)
         let (lent, driven) = (self.lending.peer(), self.borrowing.owner());
         let mut out = Vec::new();
         if lent == Some(id) {
             out.push(("Take the wheel of my bus back", "back"));
-        } else if aboard && lent.is_none() && driven.is_none() {
+        } else if aboard && lent.is_none() {
             out.push(("Let them drive my bus", "lend"));
         }
         if self.asking.wanted_by(id) {
@@ -585,7 +601,7 @@ impl SharedWheel {
             out.push(("Give their bus back", "leave"));
         } else if self.asking.of() == Some(id) {
             out.push(("Take my request back", "unask"));
-        } else if theirs && lent.is_none() && driven.is_none() && self.asking.of().is_none() {
+        } else if theirs && driven.is_none() && self.asking.of().is_none() {
             out.push(("Ask to drive their bus", "ask"));
         }
         out
