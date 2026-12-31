@@ -156,6 +156,7 @@ impl LanSession {
             wire::MAGIC => self.on_traffic_packet(data),
             wire::ACK_MAGIC => self.on_traffic_ack(data, from),
             voice_net::MAGIC => self.on_voice(data, from),
+            control::MAGIC => self.on_control(data, from),
             _ => return false,
         }
         true

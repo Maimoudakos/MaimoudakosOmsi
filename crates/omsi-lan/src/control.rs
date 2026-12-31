@@ -1,0 +1,513 @@
+//! Lending the wheel of our bus to another player, and taking the wheel of theirs.
+//!
+//! The owner's game goes on driving the bus: it alone simulates it, and takes the driver's
+//! wheel, pedals and switches in place of its own player's (`omsi_net::control` carries them).
+//! So taking the bus back is a thing of the owner's game alone and works at once, with or
+//! without a connection.
+//!
+//! What the two games say to each other goes as commands (`LanSession::command`), which get
+//! lost: each side says its line again until the other's answer shows that it was heard.
+//!
+//! ```text
+//! owner                       driver
+//! drive offer <n>      ->                    the player is asked
+//!                      <-     drive yes <n>  (or `drive no <n>`)
+//! drive go <n>         ->                    the inputs come, and are answered
+//! drive offer <n + 1>  ->                    the link was lost and is back: the driver's game
+//!                      <-     drive yes ...  agrees by itself, off the throttle
+//! drive end <n>        <->    drive end <n>  either, at any time
+//! ```
+//!
+//! `<n>` numbers the lending. Whatever carries another number is from one that has ended and
+//! moves nothing, however late it comes, and the numbers go up. A link that fails for longer
+//! than `LOST` ends the driving but not the lending: the bus brakes to a stop, and goes on
+//! under a new number once the driver is back with their foot off the throttle.
+
+use omsi_net::control::{Axes, Body, ControlIn, Event, Inbox, Input, RATE, Reply, newer};
+use std::fmt::Write;
+
+/// Without a word from the driver for this long (s) the throttle is let go...
+const SLACK: f32 = 0.25;
+/// ... after this long the bus is braked and the switches are let go ...
+const LOST: f32 = 1.0;
+/// (the other's game has longer to begin with it) ...
+const BEGINS: f32 = 3.0;
+/// ... to a full stop, the brake going down over this long ...
+const BRAKING: f32 = 1.5;
+/// ... and after this long the lending is over.
+const GONE: f32 = 15.0;
+/// A line is said again this often (s).
+const AGAIN: f32 = 0.5;
+/// An offer nobody answers ends.
+const OFFER: f32 = 60.0;
+/// The other's `end` is said this often, for a link that loses some.
+const ENDS: u32 = 4;
+/// The throttle counts as let go below this.
+const AT_REST: f32 = 0.05;
+
+/// A line of the handshake.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Word {
+    Offer,
+    Yes,
+    No,
+    Go,
+    End,
+}
+
+const WORDS: [(Word, &str); 5] = [
+    (Word::Offer, "offer"),
+    (Word::Yes, "yes"),
+    (Word::No, "no"),
+    (Word::Go, "go"),
+    (Word::End, "end"),
+];
+
+/// `drive <word> <n>`, or None for another command.
+pub fn parse(text: &str) -> Option<(Word, u32)> {
+    let (word, n) = text.strip_prefix("drive ")?.split_once(' ')?;
+    let word = WORDS.iter().find(|w| w.1 == word)?.0;
+    Some((word, n.trim().parse().ok().filter(|n| *n != 0)?))
+}
+
+fn line(word: Word, n: u32) -> String {
+    let said = WORDS.iter().find(|w| w.0 == word).map_or("", |w| w.1);
+    let mut s = String::new();
+    let _ = write!(s, "drive {said} {n}");
+    s
+}
+
+/// What a step has for the game: what to tell the others, and what became of the lending.
+#[derive(Debug, Default)]
+pub struct Told {
+    pub say: Vec<(u32, String)>,
+    pub news: Option<News>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum News {
+    /// (the owner) Player drives our bus now.
+    Lent(u32),
+    /// (the driver) Player asks us to drive their bus.
+    Asked(u32),
+    /// (the driver) We drive the bus of player.
+    Driving(u32),
+    /// The link failed: the bus brakes.
+    Lost(u32),
+    /// It is over; the player it was with.
+    Ended(u32),
+    /// The player did not want to, or never answered.
+    Refused(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Stage {
+    #[default]
+    None,
+    /// The owner's offer; the driver's player is being asked.
+    Offered,
+    /// The driver said yes and waits for the go.
+    Agreed,
+    /// The bus is driven from afar.
+    Driving,
+    /// ... and was until the link failed.
+    Lost,
+}
+
+/// The ends still to be said: to whom, the lending's number, how often.
+type Ends = Vec<(u32, u32, u32)>;
+
+fn add_end(ends: &mut Ends, to: u32, n: u32, times: u32) {
+    if ends.len() < 8 && !ends.iter().any(|e| (e.0, e.1) == (to, n)) {
+        ends.push((to, n, times));
+    }
+}
+
+fn say_ends(ends: &mut Ends, again: bool, told: &mut Told) {
+    if again {
+        for e in ends.iter_mut() {
+            told.say.push((e.0, line(Word::End, e.1)));
+            e.2 -= 1;
+        }
+        ends.retain(|e| e.2 > 0);
+    }
+}
+
+/// Our bus, and who drives it.
+#[derive(Debug, Default)]
+pub struct Lending {
+    stage: Stage,
+    peer: u32,
+    n: u32,
+    /// Seconds in this stage; since the driver was heard; since our line was said.
+    age: f32,
+    silent: f32,
+    said: f32,
+    inbox: Inbox,
+    /// Where the pedals were left when the link failed, until the driver's come again.
+    left: Option<Axes>,
+    /// The switches the driver holds down.
+    held: Vec<String>,
+    events: Vec<Event>,
+    ends: Ends,
+}
+
+impl Lending {
+    /// Who has our wheel, or had it until the link failed.
+    pub fn driver(&self) -> Option<u32> {
+        matches!(self.stage, Stage::Driving | Stage::Lost).then_some(self.peer)
+    }
+
+    /// Whom the bus was offered to, or who drives it.
+    pub fn peer(&self) -> Option<u32> {
+        (self.stage != Stage::None).then_some(self.peer)
+    }
+
+    /// Offer our wheel to player `to`.
+    pub fn offer(&mut self, to: u32) -> bool {
+        if self.stage != Stage::None || to == 0 {
+            return false;
+        }
+        if self.n == 0 {
+            // (a game begun again must not number on from where it was heard last)
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            self.n = now.map_or(0, |t| t.as_secs() as u32);
+        }
+        self.left = None;
+        self.peer = to;
+        self.begin(Stage::Offered);
+        true
+    }
+
+    /// A new number, so that what the last one left on its way is not listened to.
+    fn begin(&mut self, stage: Stage) {
+        (self.stage, self.n) = (stage, self.n.wrapping_add(1).max(1));
+        (self.age, self.silent, self.said) = (0.0, 0.0, AGAIN);
+        self.inbox = Inbox::default();
+    }
+
+    /// Our wheel back, now.
+    pub fn end(&mut self) -> Option<News> {
+        let peer = self.peer()?;
+        self.release();
+        add_end(&mut self.ends, peer, self.n, ENDS);
+        self.stage = Stage::None;
+        Some(News::Ended(peer))
+    }
+
+    /// The switches held go up as if the driver had let them go.
+    fn release(&mut self) {
+        for name in self.held.drain(..) {
+            self.events.push(Event { down: false, name });
+        }
+    }
+
+    pub fn hear(&mut self, from: u32, word: Word, n: u32) -> Option<News> {
+        let theirs = self.stage != Stage::None && from == self.peer;
+        let ours = theirs && n == self.n;
+        let asked = matches!(self.stage, Stage::Offered | Stage::Lost);
+        match word {
+            Word::Yes if ours && asked => {
+                (self.stage, self.age, self.silent, self.said) = (Stage::Driving, 0.0, 0.0, AGAIN);
+                Some(News::Lent(from))
+            }
+            // (the go was lost: it is said again)
+            Word::Yes if ours => {
+                self.said = AGAIN;
+                None
+            }
+            // (they have not heard that it is over)
+            Word::Yes => {
+                add_end(&mut self.ends, from, n, 1);
+                None
+            }
+            // (a driver we lost may not have heard the new number)
+            Word::No | Word::End
+                if ours || theirs && self.stage == Stage::Lost && n.wrapping_add(1) == self.n =>
+            {
+                self.release();
+                let was = std::mem::take(&mut self.stage);
+                Some(match was {
+                    Stage::Offered => News::Refused(from),
+                    _ => News::Ended(from),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// An input that came: taken only from the driver, under this lending's number.
+    pub fn input(&mut self, c: ControlIn) {
+        let Body::Drive(drive) = c.body else { return };
+        if self.stage != Stage::Driving || c.from != self.peer || c.epoch != self.n {
+            return;
+        }
+        let Some(new) = self.inbox.take(drive) else {
+            return;
+        };
+        self.silent = 0.0;
+        for e in new {
+            self.held.retain(|h| *h != e.name);
+            if e.down {
+                self.held.push(e.name.clone());
+            }
+            self.events.push(e);
+        }
+    }
+
+    pub fn step(&mut self, dt: f32) -> Told {
+        let mut told = Told::default();
+        if self.stage == Stage::None && self.ends.is_empty() {
+            return told;
+        }
+        self.age += dt;
+        self.silent += dt;
+        self.said += dt;
+        let again = self.said >= AGAIN;
+        if again {
+            self.said = 0.0;
+        }
+        say_ends(&mut self.ends, again, &mut told);
+        match self.stage {
+            Stage::Offered => {
+                if self.age > OFFER {
+                    self.end();
+                    told.news = Some(News::Refused(self.peer));
+                } else if again {
+                    told.say.push((self.peer, line(Word::Offer, self.n)));
+                }
+            }
+            Stage::Driving => {
+                // (said until the first input shows that it was heard)
+                if again && self.inbox.reply().applied == 0 {
+                    told.say.push((self.peer, line(Word::Go, self.n)));
+                }
+                // (the driver's game has a moment to begin)
+                let patience = if self.inbox.reply().applied == 0 {
+                    BEGINS
+                } else {
+                    LOST
+                };
+                if self.silent > patience {
+                    self.release();
+                    if self.inbox.reply().applied != 0 {
+                        self.left = Some(self.inbox.axes());
+                    }
+                    self.begin(Stage::Lost);
+                    told.news = Some(News::Lost(self.peer));
+                }
+            }
+            Stage::Lost => {
+                if self.age > GONE {
+                    told.news = self.end();
+                } else if again {
+                    told.say.push((self.peer, line(Word::Offer, self.n)));
+                }
+            }
+            Stage::None | Stage::Agreed => {}
+        }
+        told
+    }
+
+    /// The wheel and the pedals as the driver has them, or as a link that failed leaves them.
+    /// None: our own player's count (until the driver's first input, too).
+    pub fn axes(&self) -> Option<Axes> {
+        let braking = |mut a: Axes, age: f32| {
+            (a.throttle, a.clutch) = (0.0, 0.0);
+            a.brake = a.brake.max((age / BRAKING).min(1.0));
+            a
+        };
+        match self.stage {
+            Stage::Driving if self.inbox.reply().applied == 0 => {
+                // (back after a link that failed: standing, or nearly)
+                self.left.map(|a| braking(a, BRAKING))
+            }
+            Stage::Driving => {
+                let mut a = self.inbox.axes();
+                if self.silent > SLACK {
+                    a.throttle = 0.0;
+                }
+                Some(a)
+            }
+            Stage::Lost => Some(braking(self.left.unwrap_or_default(), self.age)),
+            _ => None,
+        }
+    }
+
+    /// The switches to work, in order.
+    pub fn take_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// What our bus's state goes to the driver with (`LanSession::answer_driver`).
+    pub fn answer(&self) -> Option<(u32, u32, Reply)> {
+        (self.stage == Stage::Driving).then(|| (self.peer, self.n, self.inbox.reply()))
+    }
+}
+
+/// The bus of another player, driven by us.
+#[derive(Debug, Default)]
+pub struct Borrowing {
+    stage: Stage,
+    peer: u32,
+    n: u32,
+    age: f32,
+    silent: f32,
+    said: f32,
+    due: f32,
+    /// The owner offers the wheel again after a link that failed.
+    again: bool,
+    /// It has answered an input of this lending.
+    heard: bool,
+    input: Input,
+    ends: Ends,
+}
+
+impl Borrowing {
+    /// Whose bus we drive, or drove until the link failed.
+    pub fn owner(&self) -> Option<u32> {
+        matches!(self.stage, Stage::Driving | Stage::Lost).then_some(self.peer)
+    }
+
+    /// Who waits for our answer.
+    pub fn asked_by(&self) -> Option<u32> {
+        (self.stage == Stage::Offered).then_some(self.peer)
+    }
+
+    pub fn driving(&self) -> bool {
+        self.stage == Stage::Driving
+    }
+
+    /// Our player's answer to the offer.
+    pub fn answer(&mut self, yes: bool) -> Told {
+        let mut told = Told::default();
+        if self.stage == Stage::Offered {
+            if yes {
+                (self.stage, self.age, self.said) = (Stage::Agreed, 0.0, AGAIN);
+            } else {
+                told.say.push((self.peer, line(Word::No, self.n)));
+                self.stage = Stage::None;
+            }
+        }
+        told
+    }
+
+    /// We get up from the wheel.
+    pub fn end(&mut self) -> Option<News> {
+        if self.stage == Stage::None {
+            return None;
+        }
+        add_end(&mut self.ends, self.peer, self.n, ENDS);
+        self.stage = Stage::None;
+        self.input = Input::default();
+        Some(News::Ended(self.peer))
+    }
+
+    pub fn hear(&mut self, from: u32, word: Word, n: u32) -> Option<News> {
+        let ours = self.stage != Stage::None && from == self.peer;
+        match word {
+            Word::Offer if self.stage == Stage::None => {
+                // (one we said no to, or got up from, still being said)
+                if from == self.peer && !newer(n, self.n) {
+                    add_end(&mut self.ends, from, n, 1);
+                    return None;
+                }
+                (self.stage, self.peer, self.n) = (Stage::Offered, from, n);
+                (self.age, self.silent) = (0.0, 0.0);
+                Some(News::Asked(from))
+            }
+            Word::Offer if ours && self.stage == Stage::Offered => {
+                (self.n, self.silent) = (n, 0.0);
+                None
+            }
+            // the owner's game lost us, and has the bus braked: on from there
+            Word::Offer if ours && newer(n, self.n) => {
+                let was = self.stage;
+                (self.n, self.again) = (n, true);
+                (self.stage, self.age) = (Stage::Lost, 0.0);
+                self.input = Input::default();
+                (was == Stage::Driving).then_some(News::Lost(from))
+            }
+            Word::Go if ours && n == self.n && self.stage == Stage::Agreed => {
+                (self.stage, self.age, self.silent) = (Stage::Driving, 0.0, 0.0);
+                (self.input, self.due) = (Input::default(), 0.0);
+                (self.again, self.heard) = (false, false);
+                Some(News::Driving(from))
+            }
+            Word::End if ours && !newer(self.n, n) => {
+                let was = self.stage;
+                self.stage = Stage::None;
+                self.input = Input::default();
+                (was != Stage::Offered).then_some(News::Ended(from))
+            }
+            _ => None,
+        }
+    }
+
+    /// The owner's answer came.
+    pub fn reply(&mut self, c: &ControlIn) {
+        if let (Body::Reply(r), true) = (&c.body, self.stage == Stage::Driving) {
+            if c.from == self.peer && c.epoch == self.n {
+                (self.silent, self.heard) = (0.0, true);
+                self.input.outbox.confirm(r.events);
+            }
+        }
+    }
+
+    /// A switch of the bus we drive. False: it does not get there.
+    pub fn press(&mut self, name: &str, down: bool) -> bool {
+        self.stage == Stage::Driving && self.input.outbox.push(name, down)
+    }
+
+    /// A step, with where our wheel and pedals are. The input to send now, if one is due:
+    /// to whom, the lending's number, and what (`LanSession::send_drive`).
+    pub fn step(&mut self, dt: f32, axes: Axes) -> (Told, Option<(u32, u32, &mut Input)>) {
+        let mut told = Told::default();
+        self.age += dt;
+        self.silent += dt;
+        self.said += dt;
+        let again = self.said >= AGAIN;
+        if again {
+            self.said = 0.0;
+        }
+        say_ends(&mut self.ends, again, &mut told);
+        match self.stage {
+            Stage::Lost if self.again && at_rest(axes) => {
+                (self.stage, self.age, self.said) = (Stage::Agreed, 0.0, AGAIN);
+            }
+            Stage::Agreed if self.age > GONE => told.news = self.end(),
+            Stage::Agreed if again => told.say.push((self.peer, line(Word::Yes, self.n))),
+            // (the owner's game is gone, or is one that lends nothing)
+            Stage::Offered if self.silent > GONE => self.stage = Stage::None,
+            Stage::Driving => {
+                if self.silent > if self.heard { LOST } else { BEGINS } {
+                    (self.stage, self.age, self.again) = (Stage::Lost, 0.0, false);
+                    self.input = Input::default();
+                    told.news = Some(News::Lost(self.peer));
+                }
+            }
+            Stage::Lost if self.age > GONE => told.news = self.end(),
+            _ => {}
+        }
+        if self.stage != Stage::Driving {
+            return (told, None);
+        }
+        self.input.axes = axes;
+        self.due += dt;
+        if self.due + 1.0e-3 < 1.0 / RATE {
+            return (told, None);
+        }
+        self.due = (self.due - 1.0 / RATE).clamp(0.0, 1.0 / RATE);
+        (told, Some((self.peer, self.n, &mut self.input)))
+    }
+}
+
+/// A foot off the throttle: what is held from before must not move the bus taken over. (A
+/// brake held is no harm, and the keys' own may stay on by itself.)
+fn at_rest(a: Axes) -> bool {
+    a.throttle < AT_REST
+}
+
+#[cfg(test)]
+#[path = "control_tests.rs"]
+mod tests;

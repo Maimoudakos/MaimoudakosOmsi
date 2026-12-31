@@ -55,6 +55,7 @@ impl Kind {
             crate::scripttex::MAGIC => "script-tex",
             crate::freetex::MAGIC => "free-tex",
             crate::voice_net::MAGIC => "voice",
+            crate::control::MAGIC => "control",
             crate::traffic_table::wire::MAGIC => "traffic",
             crate::traffic_table::wire::ACK_MAGIC => "traffic-ack",
             crate::ai_context::MAGIC => "ai-context",

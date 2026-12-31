@@ -1275,6 +1275,8 @@ impl App {
             {
                 false
             }
+            // (at the wheel of another player's bus the rest are the driver's)
+            _ if self.player.as_ref().is_some_and(|p| p.wheel.away()) => false,
             KeyCode::KeyG => {
                 if get_up_chord(&self.input.game_keys, ctrl, shift) {
                     return false;
@@ -1512,7 +1514,9 @@ pub(crate) fn tick(cx: &mut OnFootCx, dt: f32) {
     };
     let dt64 = dt as f64;
     f.ease_crouch(dt);
-    look_with_keys(&mut f, cx.input, dt);
+    if !driving_other(cx) {
+        look_with_keys(&mut f, cx.input, dt);
+    }
     let own_bus = cx.player.player.is_some();
     leave_gone_bus(&mut f, cx.people.humans.as_ref(), own_bus);
     let free = f.cam == FootCam::Free;
@@ -1609,6 +1613,11 @@ fn key(input: &crate::app::InputState, k: KeyCode) -> bool {
     })
 }
 
+/// At the wheel of another player's bus the keys are its driver's.
+fn driving_other(cx: &OnFootCx) -> bool {
+    cx.player.player.as_ref().is_some_and(|p| p.wheel.away())
+}
+
 fn look_with_keys(f: &mut OnFoot, input: &crate::app::InputState, dt: f32) {
     if key(input, KeyCode::ArrowLeft) {
         f.yaw -= 90.0 * dt;
@@ -1701,23 +1710,25 @@ fn walk(cx: &OnFootCx, f: &mut OnFoot, dt64: f64) {
 }
 
 fn set_pace(cx: &OnFootCx, f: &mut OnFoot, dt64: f64) {
+    let own = !driving_other(cx);
+    let key = |k: KeyCode| own && key(cx.input, k);
     // where the keys go, as the camera looks
     let y = (f.yaw as f64).to_radians();
     let (fwd, right) = (DVec2::new(y.sin(), y.cos()), DVec2::new(y.cos(), -y.sin()));
     let mut dir = DVec2::ZERO;
-    if key(cx.input, KeyCode::KeyW) {
+    if key(KeyCode::KeyW) {
         dir += fwd;
     }
-    if key(cx.input, KeyCode::KeyS) {
+    if key(KeyCode::KeyS) {
         dir -= fwd;
     }
-    if key(cx.input, KeyCode::KeyD) {
+    if key(KeyCode::KeyD) {
         dir += right;
     }
-    if key(cx.input, KeyCode::KeyA) {
+    if key(KeyCode::KeyA) {
         dir -= right;
     }
-    let run = key(cx.input, KeyCode::ShiftLeft) || key(cx.input, KeyCode::ShiftRight);
+    let run = key(KeyCode::ShiftLeft) || key(KeyCode::ShiftRight);
     let want = dir.normalize_or_zero() * f.pace(run);
     f.vel = approach_velocity(f.vel, want, dt64, f.grounded());
     if f.vel.length() < 0.02 && want == DVec2::ZERO {

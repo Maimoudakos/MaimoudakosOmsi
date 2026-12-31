@@ -836,6 +836,7 @@ fn new_player(
         cam_before_special: None,
         held_keys: Default::default(),
         held_repeat: Default::default(),
+        wheel: Default::default(),
         engine_repeat: Default::default(),
         hand_coupled: 0,
         rail_bound,

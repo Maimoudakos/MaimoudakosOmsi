@@ -106,6 +106,7 @@ pub mod wire;
 pub mod world;
 pub use traffic_net::TrafficNetStats;
 pub mod ai_context;
+pub mod control;
 pub mod freetex;
 pub mod scripttex;
 pub mod sounds;
@@ -1225,6 +1226,7 @@ enum PeerTraffic {
     SoundAcks,
     CarVariables,
     StringAcks,
+    Control,
 }
 
 /// A token bucket: `rate` a second, at most `burst` at once.
@@ -1255,6 +1257,9 @@ impl Bucket {
     }
 }
 
+/// With no state among the answers for this long the ordinary ones count again.
+const FEED_LAPSE: Duration = Duration::from_millis(500);
+
 /// A remote player as this machine knows them.
 #[derive(Debug, Clone)]
 pub struct Peer {
@@ -1275,6 +1280,9 @@ pub struct Peer {
     textures: Bucket,
     sounds: Bucket,
     voice: Bucket,
+    control: Bucket,
+    /// The number and the time of the last state that came with an answer (`control`).
+    driven: Option<(u16, Instant)>,
     tacks: Bucket,
     messages: Bucket,
     chat: Bucket,
@@ -1283,7 +1291,7 @@ pub struct Peer {
     /// Datagrams of this player the host threw away (too many at once).
     pub dropped: u32,
     /// Rate-limit rejections by PeerTraffic category (no payloads stored).
-    drop_counts: [u32; 12],
+    drop_counts: [u32; 13],
     /// The nonce of the player's hellos (host side).
     nonce: Option<u64>,
     secret: [u8; 16],
@@ -1314,6 +1322,50 @@ pub struct Peer {
 static CONNECTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Peer {
+    /// The player's newest state. False: an old one.
+    fn take_state(&mut self, seq: u16, state: Pose) -> bool {
+        // a state older than the last one (datagrams overtake each other) is dropped, unless
+        // the sender has started counting again
+        let now = Instant::now();
+        if self.has_pose
+            && !wire::seq_newer(seq, self.last_seq)
+            && now.duration_since(self.state_at) < Duration::from_secs(1)
+        {
+            return false;
+        }
+        self.last_seq = seq;
+        self.state_at = now;
+        self.last_seen = now;
+        // (we drive their bus: its states come with the answers too, more often)
+        if self.driven.is_none_or(|(_, at)| now - at > FEED_LAPSE) {
+            self.keep_state(now, state);
+        }
+        true
+    }
+
+    /// The state that came with an answer to our input, numbered on its own.
+    fn take_driven_state(&mut self, seq: u16, state: Pose) {
+        let now = Instant::now();
+        let old = |(last, at)| !wire::seq_newer(seq, last) && now - at <= FEED_LAPSE;
+        if !self.driven.is_some_and(old) {
+            self.driven = Some((seq, now));
+            self.last_seen = now;
+            self.keep_state(now, state);
+        }
+    }
+
+    fn keep_state(&mut self, now: Instant, state: Pose) {
+        // (a heartbeat of a game still loading its world is no state yet: a load that holds
+        // its window for longer than the time-out cost the player the session, and they
+        // came back as a new one - "joined", "left", "joined")
+        self.has_pose |= state.flags & FLAG_VEHICLE != 0 || state.walker.is_some();
+        if self.history.len() >= 12 {
+            self.history.pop_front();
+        }
+        self.history.push_back((now, state.clone()));
+        self.pose.set_state(state);
+    }
+
     fn new(addr: Option<SocketAddr>, pose: Pose) -> Peer {
         let now = Instant::now();
         Peer {
@@ -1331,13 +1383,15 @@ impl Peer {
             textures: Bucket::new(TEXTURE_RATE.1),
             sounds: Bucket::new(SOUND_RATE.1),
             voice: Bucket::new(VOICE_RATE.1),
+            control: Bucket::new(control::CONTROL_RATE.1),
+            driven: None,
             tacks: Bucket::new(traffic_net::TACK_RATE.1),
             messages: Bucket::new(MESSAGE_RATE.1),
             chat: Bucket::new(CHAT_RATE.1),
             sound_acks: Bucket::new(SOUND_ACK_RATE.1),
             string_acks: Bucket::new(STRING_ACK_RATE.1),
             dropped: 0,
-            drop_counts: [0; 12],
+            drop_counts: [0; 13],
             history: std::collections::VecDeque::new(),
             nonce: None,
             secret: admission::random_bytes(),
@@ -1514,6 +1568,8 @@ pub struct LanSession {
     /// chat on, the only ones the host passes frames on to.
     voice_listeners: std::collections::HashSet<u32>,
     voice_in: Vec<VoiceIn>,
+    /// Another player at the wheel of our bus, or we at theirs (`control`).
+    control: control::Sending,
     own_place: Option<[f64; 3]>,
     descs: Vec<world::Desc>,
     wants: Vec<(u32, Vec<world::EntityRef>)>,
@@ -1686,6 +1742,7 @@ impl LanSession {
             voice_muted: Default::default(),
             voice_listeners: Default::default(),
             voice_in: Vec::new(),
+            control: Default::default(),
             own_place: None,
             vars_in: Vec::new(),
             var_receiver: vars::VarReceiver::default(),
@@ -2575,6 +2632,7 @@ impl LanSession {
                 self.send_hello(mine);
             }
             self.send_own(dt, mine);
+            self.control_tick(dt, mine);
         }
         self.receive(&mut gone);
         self.tick_pings(dt);
@@ -2614,7 +2672,7 @@ impl LanSession {
                 continue;
             };
             log::warn!(
-                "LAN: player {id} timed out after {:.1} s without an accepted datagram (loading={}, rate-limited total={}, state={}, variables={}, animations={}, textures={}, sounds={}, voice={}, tack={}, messages={}, chat={}, sound acks={}, car variables={}, string acks={})",
+                "LAN: player {id} timed out after {:.1} s without an accepted datagram (loading={}, rate-limited total={}, state={}, variables={}, animations={}, textures={}, sounds={}, voice={}, tack={}, messages={}, chat={}, sound acks={}, car variables={}, string acks={}, control={})",
                 now.duration_since(p.last_seen).as_secs_f32(),
                 !p.has_pose,
                 p.dropped,
@@ -2629,7 +2687,8 @@ impl LanSession {
                 p.drop_counts[8],
                 p.drop_counts[9],
                 p.drop_counts[10],
-                p.drop_counts[11]
+                p.drop_counts[11],
+                p.drop_counts[12]
             );
             gone.push(id);
             self.gone_lately
@@ -2947,6 +3006,7 @@ impl LanSession {
             PeerTraffic::Chat => peer.chat.take(rate),
             PeerTraffic::SoundAcks => peer.sound_acks.take(rate),
             PeerTraffic::StringAcks => peer.string_acks.take(rate),
+            PeerTraffic::Control => peer.control.take(rate),
         };
         if !ok {
             peer.dropped = peer.dropped.saturating_add(1);
@@ -2991,27 +3051,9 @@ impl LanSession {
                     .or_insert_with(|| Peer::new(None, Pose::placeholder(id, "", "")))
             }
         };
-        // a state older than the last one (datagrams overtake each other) is dropped, unless
-        // the sender has started counting again
-        let now = Instant::now();
-        if peer.has_pose
-            && !wire::seq_newer(seq, peer.last_seq)
-            && now.duration_since(peer.state_at) < Duration::from_secs(1)
-        {
+        if !peer.take_state(seq, state) {
             return;
         }
-        peer.last_seq = seq;
-        peer.state_at = now;
-        peer.last_seen = now;
-        // (a heartbeat of a game still loading its world is no state yet: a load that holds
-        // its window for longer than the time-out cost the player the session, and they
-        // came back as a new one - "joined", "left", "joined")
-        peer.has_pose |= state.flags & FLAG_VEHICLE != 0 || state.walker.is_some();
-        if peer.history.len() >= 12 {
-            peer.history.pop_front();
-        }
-        peer.history.push_back((now, state.clone()));
-        peer.pose.set_state(state);
         self.states_in += 1;
         if self.role == Role::Host {
             self.relay(data, id, |_, apart| {

@@ -26,8 +26,18 @@ impl Player {
         // (a driving key let go that was never down here - pressed under Shift as another
         // key - has no `_off` to give)
         let was_down = self.axes.held(a);
+        // (another player drives this bus: the brake alone is still its own player's)
+        if pressed && self.wheel.afar.is_some() && a != EngineAction::Brake {
+            return;
+        }
         self.axes.set(a, pressed);
         let name = a.name();
+        if self.wheel.away() {
+            if pressed != was_down {
+                self.wheel.sent(name, pressed);
+            }
+            return;
+        }
         if pressed && was_down {
             // a second press of a key already down (the arrow key and Num8 together, a
             // remote sending its press again) is not a new press: its trigger is not told
