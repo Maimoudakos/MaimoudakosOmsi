@@ -274,7 +274,7 @@ pub(crate) fn items(app: &App, kind: &ListKind) -> Vec<(String, String)> {
                 let bus = app.player.as_ref().map(|p| &p.vehicle);
                 omsi_lan::passenger::aboard_inside(l, p.id, bus)
             });
-            for (text, does) in app.wheel_lines(p.id, aboard) {
+            for (text, does) in app.net.wheel.lines(p.id, aboard) {
                 out.push((tr(text), format!("wheel {does} {}", t.tag())));
             }
             // (an admin's: silencing a player's voice for the whole session, or taking them away)

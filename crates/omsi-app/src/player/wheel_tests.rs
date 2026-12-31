@@ -1,4 +1,5 @@
 use super::*;
+use omsi_net::control::Axes;
 
 const DT: f32 = 1.0 / 60.0;
 

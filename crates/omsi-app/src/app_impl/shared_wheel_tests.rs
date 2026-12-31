@@ -1,5 +1,5 @@
 use super::*;
-use omsi_net::control::{Axes, ControlIn, Drive, Event};
+use omsi_net::control::{Axes, Body, ControlIn, Drive, Event};
 
 const DRIVER: u32 = 2;
 
@@ -17,9 +17,8 @@ fn lent(test: impl FnOnce(&mut App, u32)) {
             "",
         );
         let p = crate::spawn::test_player(bus, vec![]);
-        app.net.wheel.bus = Some(p.uid);
+        app.net.wheel.offer(DRIVER, Some(p.uid));
         app.player = Some(p);
-        assert!(app.net.wheel.lending.offer(DRIVER));
         let said = app.net.wheel.lending.step(0.0).say;
         let (word, n) = omsi_lan::control::parse(&said[0].1).unwrap();
         assert_eq!(word, Word::Offer);
@@ -86,7 +85,7 @@ fn another_bus_and_the_end_of_the_session_end_the_lending() {
     lent(|app, n| {
         app.wheel_word(DRIVER, Word::Yes, n);
         drive(app, n, 1, 1.0, horn());
-        app.net.wheel.bus = Some(u64::MAX);
+        app.player.as_mut().unwrap().uid = u64::MAX;
         app.tick_wheel(0.016);
         assert_eq!(app.net.wheel.lending.peer(), None);
         assert!(app.player.as_ref().unwrap().wheel.afar.is_none());
@@ -108,7 +107,11 @@ fn an_offer_from_a_bus_we_are_not_in_is_refused() {
     lent(|app, _| {
         app.wheel_word(3, Word::Offer, 9);
         assert_eq!(app.net.wheel.borrowing.asked_by(), None);
-        assert_eq!(app.wheel_lines(3, false), []);
-        assert_eq!(app.wheel_lines(DRIVER, true).len(), 1, "to take it back");
+        assert_eq!(app.net.wheel.lines(3, false), []);
+        assert_eq!(
+            app.net.wheel.lines(DRIVER, true).len(),
+            1,
+            "to take it back"
+        );
     })
 }

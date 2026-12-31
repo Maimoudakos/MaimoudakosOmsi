@@ -114,7 +114,7 @@ pub(crate) struct NetState {
     /// (#2859): the bus owner's number -> the conductor's.
     pub(crate) conductors: std::collections::HashMap<u32, u32>,
     /// The wheel of our bus lent to another player, or theirs in our hands.
-    pub(crate) wheel: crate::app_impl::shared_wheel::SharedWheel,
+    pub(crate) wheel: omsi_lan::shared_wheel::SharedWheel,
 
     pub(crate) mods_server: Option<omsi_lan::mods::Server>,
     pub(crate) remotes: lan::LanGame,
