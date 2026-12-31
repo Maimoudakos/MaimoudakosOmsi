@@ -171,6 +171,8 @@ pub struct RemoteVehicle {
     car_synced: car_sync::Synced<f32>,
     car_synced_strings: car_sync::Synced<String>,
     animations: animation_sync::Animations,
+    /// The bus is driven by us, and its moving parts come as often as itself.
+    parts: driven::Feed,
     /// Owner's timestamp their model's animations are drawn at (`PoseTrack::animation_time`).
     animation_time: Option<f64>,
     /// Subscription cookie, table hash, and welcome generation for owner-only textures.
@@ -385,6 +387,11 @@ pub struct LanGame {
     failed: hashbrown::HashMap<(u32, String), std::time::Instant>,
     /// Who drives a bus that is not installed here, as cards for the player.
     pub another_bus: another_bus::Told,
+    /// What of our bus is seen, as numbers in its variable table (`driven::seen`), and the
+    /// program it was made for.
+    my_seen: (usize, Vec<u16>),
+    /// The figure the others draw us as (`Pose::figure`).
+    pub my_figure: String,
     /// Our vehicle's variable table (by its program), for `omsi_net::vars`.
     my_vars: Option<(usize, Arc<VarTable>)>,
     my_var_schema: Option<String>,
@@ -445,6 +452,7 @@ pub use crate::gateway::{
     update_server_direct, update_server_fleet, update_server_info, update_server_players,
     update_server_world,
 };
+mod driven;
 mod friends;
 mod session;
 use session::{adopt_at_runtime, date_of, runtime_weather_changed};
@@ -1294,6 +1302,7 @@ fn new_remote(
         car_synced: Default::default(),
         car_synced_strings: Default::default(),
         animations,
+        parts: Default::default(),
         animation_time: None,
         texture_subscription: None,
         script_wait: (0, 0.0),
@@ -1309,23 +1318,6 @@ impl RemoteVehicle {
         if self.track.generation != generation {
             self.animations.clear();
         }
-    }
-
-    /// Their state as it is drawn now (see `crate::remote::PoseTrack::interpolated`).
-    fn interpolated(&mut self) -> Option<Pose> {
-        let animation_gap = if self.table.animations.is_empty() {
-            0.0
-        } else {
-            omsi_net::vars::AnimationSender::interval(self.table.animations.len()) as f64
-        };
-        self.track.min_delay = if animation_gap == 0.0 {
-            0.0
-        } else {
-            animation_gap * 2.0 + 0.02
-        };
-        let pose = self.track.interpolated();
-        self.animation_time = self.track.animation_time;
-        pose
     }
 }
 
@@ -1664,6 +1656,11 @@ fn sync_vars(
             .map(|(index, _)| (index as u16, floats[index]))
             .collect();
         lan.send_animation_vars(t.hash, &animated, dt);
+        if lan.is_driven() {
+            let seen = driven::seen(game, key, &t, &model);
+            let parts: Vec<_> = seen.iter().map(|i| (*i, floats[*i as usize])).collect();
+            lan.send_parts(t.hash, &parts, dt);
+        }
         if let Some(schema) = &game.my_var_schema {
             lan.send_var_schema(t.hash, schema, dt);
         }
@@ -1779,6 +1776,11 @@ fn sync_vars(
         };
         rv.synced_strings
             .extend(mapped_remote_strings(t, v.strings, ns, &pictures));
+    }
+    for p in lan.take_parts() {
+        if let Some(rv) = game.remotes.get_mut(&p.from) {
+            rv.take_parts(p);
+        }
     }
 }
 
@@ -1919,6 +1921,7 @@ pub fn tick_send(
     if !mine.has_vehicle() {
         mine.figure = figure_name(frame.figure.as_deref(), args);
     }
+    game.my_figure.clone_from(&mine.figure);
     // (only while driving: on foot or as a passenger the radio key does nothing)
     mine.radio_keyed = frame.radio_keyed && frame.walker.is_none() && mine.has_vehicle();
     mine.waving = frame.waving && frame.walker.is_none();

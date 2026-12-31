@@ -213,7 +213,7 @@ impl crate::App {
                     let trailers: Vec<usize> = p.trailer_renders.iter().flat_map(|t| t.instances.iter().copied()).collect();
                     let people = &self.gfx.sim_view.people.people;
                     let mut riders: Vec<usize> = self.session.humans.iter().flat_map(|h| h.people.iter()).filter(|q| q.inside(crate::humans::BusId::Player)).filter_map(|q| people.get(&q.id)).flat_map(|v| v.meshes.iter().map(|m| m.1)).collect();
-                    riders.extend(p.driver.iter().flat_map(|d| d.instances()));
+                    riders.extend(p.driver.iter().chain(&self.gfx.sim_view.lan.guest).flat_map(|d| d.instances()));
                     riders.extend(self.session.humans.iter().flat_map(|h| h.sim.money.iter()).flat_map(|m| m.placed.iter().map(|coin| coin.0)));
                     riders.extend(self.gfx.sim_view.people.ticket_blocks.iter().flat_map(|b| b.instances()));
                     omsi_photo::motion_parts(&p.render.instances, &trailers, &riders).into_iter().filter_map(|i| scene.instances.get(i).map(|x| (i, x.origin, x.transform))).collect()

@@ -6,7 +6,7 @@
 //! ```text
 //! 0      MAGIC (0xBF)
 //! 1      PROTOCOL
-//! 2      kind: 0 the driver's input, 1 the owner's answer
+//! 2      kind: 0 the driver's input, 1 the owner's answer, 2 the bus's moving parts
 //! 3      0
 //! 4..8   who sends it, 8..12 whom it is for (player ids, u32 LE)
 //! 12..16 the lending's number: one that has ended is not listened to
@@ -15,11 +15,19 @@
 //!         then for each: 1 pressed or 0 let go, its name's length, its name
 //! answer: 16..20 the last input taken, 20..24 its clock, 24..28 the last switch worked,
 //!         28.. the bus's state (`wire::encode_state`), or nothing
+//! parts:  16..20 the owner's clock (ms), 20..24 the variable table's hash, 24 all that moved
+//!         is in it (1) or not (0), 25 how many, then for each: its number in the table (u16),
+//!         its value (f32)
 //! ```
 //!
 //! The pedals and the wheel are places, not movements, so the newest datagram is all there is
 //! to know and none is sent again. A switch must be worked once each and in order: every input
 //! repeats those the owner has not confirmed, so a lost one costs a frame and not a time-out.
+//!
+//! The moving parts (`Parts`) are for the driver alone: the session's others get every part ten
+//! times a second or less and draw them two of those behind, which a passenger does not mind and
+//! whoever turns the wheel does. Only what moved goes out, so that they can come as often as the
+//! bus itself.
 
 use super::*;
 use std::collections::VecDeque;
@@ -27,11 +35,17 @@ use std::collections::VecDeque;
 pub const MAGIC: u8 = 0xBF;
 /// Inputs, and answers, a second.
 pub const RATE: f32 = 60.0;
-/// (with room for a link that stalled and delivers at once)
-pub(crate) const CONTROL_RATE: (f32, f32) = (75.0, 90.0);
+/// (an owner sends the answer and the parts; with room for a link that stalled and delivers at
+/// once)
+pub(crate) const CONTROL_RATE: (f32, f32) = (150.0, 180.0);
 const HEAD: usize = 16;
 const DRIVE_HEAD: usize = 37;
 const REPLY_HEAD: usize = 28;
+const PARTS_HEAD: usize = 26;
+/// The most parts of one datagram (it stays as short as the longest input).
+pub const MAX_PARTS: usize = (MAX_DRIVE - PARTS_HEAD) / 6;
+/// What moved is said this many times: any but the last may be lost.
+const SAID: u8 = 9;
 /// The longest name of a switch.
 pub const MAX_NAME: usize = 80;
 /// The longest input: with the encryption it stays inside one packet everywhere.
@@ -141,7 +155,7 @@ pub fn encode_reply(out: &mut Vec<u8>, from: u32, to: u32, epoch: u32, r: &Reply
 
 /// Who sends it and whom it is for: what the host reads of it.
 fn route(data: &[u8], proto: u8) -> Option<(u32, u32)> {
-    if data.len() < HEAD || data[0] != MAGIC || data[1] != proto || data[2] > 1 || data[3] != 0 {
+    if data.len() < HEAD || data[0] != MAGIC || data[1] != proto || data[2] > 2 || data[3] != 0 {
         return None;
     }
     let (from, to) = (long(data, 4)?, long(data, 8)?);
@@ -159,7 +173,7 @@ fn short(d: &[u8], at: usize) -> Option<u16> {
 /// The datagram taken apart (with the bus's state behind an answer), or None for one that does
 /// not hold together.
 pub fn decode(data: &[u8], proto: u8) -> Option<(ControlIn, &[u8])> {
-    let (from, _) = route(data, proto)?;
+    let (from, _) = route(data, proto).filter(|_| data[2] < 2)?;
     let epoch = long(data, 12)?;
     if data[2] == 1 {
         let reply = Reply {
@@ -204,6 +218,91 @@ pub fn decode(data: &[u8], proto: u8) -> Option<(ControlIn, &[u8])> {
     let body = Body::Drive(drive);
     rest.is_empty()
         .then_some((ControlIn { from, epoch, body }, rest))
+}
+
+/// Where the moving parts of the bus were at one moment of its owner's clock.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Parts {
+    pub from: u32,
+    pub sent_ms: u32,
+    pub table: u32,
+    /// What is not in it has not moved.
+    pub whole: bool,
+    pub values: Vec<(u16, f32)>,
+}
+
+fn decode_parts(data: &[u8], proto: u8) -> Option<Parts> {
+    let (from, _) = route(data, proto).filter(|_| data[2] == 2)?;
+    let count = *data.get(25)? as usize;
+    let body = data.get(PARTS_HEAD..)?;
+    if data[24] > 1 || body.len() != count * 6 {
+        return None;
+    }
+    let values = body.chunks_exact(6).map(|d| {
+        let value = f32::from_le_bytes([d[2], d[3], d[4], d[5]]);
+        (u16::from_le_bytes([d[0], d[1]]), value)
+    });
+    Some(Parts {
+        from,
+        sent_ms: long(data, 16).filter(|ms| *ms != 0)?,
+        table: long(data, 20)?,
+        whole: data[24] == 1,
+        values: values.collect(),
+    })
+}
+
+/// Which parts go out: those that moved, and for a moment after (`SAID`).
+#[derive(Default)]
+struct Moving {
+    /// The lending and the table this is about.
+    of: (u32, u32),
+    due: f32,
+    said: Vec<f32>,
+    left: Vec<u8>,
+    /// Where the next datagram begins when one does not hold them all.
+    next: usize,
+    out: Vec<(u16, f32)>,
+}
+
+impl Moving {
+    /// The parts to send now (`out`), and whether they are all that moved. None: not yet.
+    fn tick(&mut self, of: (u32, u32), values: &[(u16, f32)], dt: f32) -> Option<bool> {
+        if self.of != of || self.said.len() != values.len() {
+            *self = Moving {
+                of,
+                due: 1.0 / RATE,
+                said: vec![f32::NAN; values.len()],
+                left: vec![0; values.len()],
+                ..Default::default()
+            };
+        }
+        self.due += dt;
+        if self.due + 1.0e-3 < 1.0 / RATE {
+            return None;
+        }
+        self.due = (self.due - 1.0 / RATE).clamp(0.0, 1.0 / RATE);
+        for ((_, v), (said, left)) in values.iter().zip(self.said.iter_mut().zip(&mut self.left)) {
+            if v.is_finite() && v.to_bits() != said.to_bits() {
+                (*said, *left) = (*v, SAID);
+            }
+        }
+        self.out.clear();
+        let n = values.len();
+        let moving = self.left.iter().filter(|l| **l > 0).count();
+        let from = if moving > MAX_PARTS { self.next } else { 0 };
+        for i in (0..n).map(|k| (from + k) % n) {
+            if self.left[i] == 0 {
+                continue;
+            }
+            if self.out.len() == MAX_PARTS {
+                self.next = i;
+                break;
+            }
+            self.left[i] -= 1;
+            self.out.push((values[i].0, self.said[i]));
+        }
+        Some(moving <= MAX_PARTS)
+    }
 }
 
 fn named(name: &str) -> bool {
@@ -309,6 +408,8 @@ pub(crate) struct Sending {
     /// (used again for each datagram)
     out: Vec<u8>,
     pub(super) incoming: Vec<ControlIn>,
+    moving: Moving,
+    parts: Vec<Parts>,
 }
 
 impl LanSession {
@@ -331,6 +432,38 @@ impl LanSession {
     /// What came for this game since the last call, oldest first.
     pub fn take_control(&mut self) -> Vec<ControlIn> {
         std::mem::take(&mut self.control.incoming)
+    }
+
+    /// Somebody drives our bus: `send_parts` has whom to send them to.
+    pub fn is_driven(&self) -> bool {
+        self.control.driver.is_some()
+    }
+
+    /// Where the moving parts of our bus are this frame (their numbers in the variable table
+    /// `table`, always the same ones), for the one who drives it.
+    pub fn send_parts(&mut self, table: u32, values: &[(u16, f32)], dt: f32) {
+        let Some((to, epoch, _)) = self.control.driver.filter(|_| self.connected) else {
+            return;
+        };
+        let Some(whole) = self.control.moving.tick((epoch, table), values, dt) else {
+            return;
+        };
+        let mut out = std::mem::take(&mut self.control.out);
+        head(&mut out, 2, self.my_id, to, epoch);
+        out.extend(self.stamp_ms().max(1).to_le_bytes());
+        out.extend(table.to_le_bytes());
+        out.extend([whole as u8, self.control.moving.out.len() as u8]);
+        for (index, value) in &self.control.moving.out {
+            out.extend(index.to_le_bytes());
+            out.extend(value.to_le_bytes());
+        }
+        self.send_control(&out, to);
+        self.control.out = out;
+    }
+
+    /// The moving parts of the bus we drive that came since the last call, oldest first.
+    pub fn take_parts(&mut self) -> Vec<Parts> {
+        std::mem::take(&mut self.control.parts)
     }
 
     fn send_control(&self, data: &[u8], to: u32) {
@@ -383,6 +516,13 @@ impl LanSession {
             }
         }
         if to != self.my_id || sender == self.my_id {
+            return;
+        }
+        if data[2] == 2 {
+            let parts = decode_parts(data, PROTOCOL as u8);
+            if let Some(parts) = parts.filter(|_| self.control.parts.len() < QUEUE) {
+                self.control.parts.push(parts);
+            }
             return;
         }
         let Some((packet, state)) = decode(data, PROTOCOL as u8) else {

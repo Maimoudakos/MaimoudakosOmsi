@@ -350,6 +350,15 @@ pub(super) fn player_to_scene(cx: PlayerToSceneCx, dt: f32) {
                 || cx.view.camera.as_ref().is_none_or(|c| {
                     (c.position - crate::camera_util::driver_eye(p)).length() < 0.5
                 }));
+    // (another player at our wheel sits there in our figure's place)
+    let guest = &mut cx.gfx.gfx.sim_view.lan.guest;
+    let driven = guest.is_some();
+    if driven {
+        if let Some(d) = p.driver.as_mut() {
+            d.hide(r, scene);
+        }
+        std::mem::swap(&mut p.driver, guest);
+    }
     if let Some(d) = p.driver.as_mut() {
         d.show_body_in_cab = cx.common.settings.body_in_cab;
     }
@@ -357,11 +366,14 @@ pub(super) fn player_to_scene(cx: PlayerToSceneCx, dt: f32) {
         r,
         scene,
         dt,
-        cx.common.settings.driver && cx.people.on_foot.is_none(),
+        cx.common.settings.driver && (driven || cx.people.on_foot.is_none()),
         at_eyes,
         cx.common.settings.hands_in_cab,
         cx.common.settings.driver_like_omsi,
     );
+    if driven {
+        std::mem::swap(&mut p.driver, guest);
+    }
 }
 
 crate::app::stage_ctx!(

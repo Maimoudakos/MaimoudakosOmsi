@@ -116,7 +116,7 @@ pub mod voice_net;
 mod walker;
 pub use voice_net::{VoiceIn, VoicePolicy};
 pub mod bundle;
-pub use walker::{Aboard, Walker};
+pub use walker::{Aboard, DRIVER_SEAT, Walker};
 mod discovery;
 pub mod friend_seat;
 mod host_ports;

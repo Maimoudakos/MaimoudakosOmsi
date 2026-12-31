@@ -324,3 +324,93 @@ fn nobody_sends_input_in_another_players_name() {
     }
     assert!(all.iter_mut().all(|s| s.take_control().is_empty()));
 }
+
+fn moved(m: &mut Moving, values: &[(u16, f32)]) -> (Vec<(u16, f32)>, bool) {
+    let whole = m.tick((1, 5), values, 1.0 / 60.0).expect("due");
+    (m.out.clone(), whole)
+}
+
+#[test]
+fn only_what_moved_is_sent_and_said_often_enough_to_be_lost() {
+    let mut m = Moving::default();
+    // (all of it once, for whoever takes the wheel)
+    for _ in 0..SAID {
+        assert_eq!(moved(&mut m, &[(3, 0.0), (8, 1.0)]).0.len(), 2);
+    }
+    assert_eq!(moved(&mut m, &[(3, 0.0), (8, 1.0)]), (vec![], true));
+    for _ in 0..SAID {
+        let (out, whole) = moved(&mut m, &[(3, 0.0), (8, 2.0)]);
+        assert!(whole && out == [(8, 2.0)]);
+    }
+    assert!(moved(&mut m, &[(3, 0.0), (8, 2.0)]).0.is_empty());
+    // no oftener than sixty times a second, at any frame rate
+    let sent = (0..240).filter(|_| m.tick((1, 5), &[(3, 0.0), (8, 2.0)], 1.0 / 240.0).is_some());
+    assert!((59..=61).contains(&sent.count()));
+    // another driver hears all of it again
+    assert!(m.tick((2, 5), &[(3, 0.0), (8, 2.0)], 0.0).is_some());
+    assert_eq!(m.out.len(), 2);
+}
+
+#[test]
+fn more_parts_than_a_datagram_holds_take_turns() {
+    let values: Vec<(u16, f32)> = (0..3 * MAX_PARTS as u16).map(|i| (i, 1.0)).collect();
+    let (mut m, mut told) = (Moving::default(), std::collections::HashSet::new());
+    for _ in 0..3 {
+        let (out, whole) = moved(&mut m, &values);
+        assert!(!whole && out.len() == MAX_PARTS);
+        told.extend(out.iter().map(|v| v.0));
+    }
+    assert_eq!(told.len(), values.len());
+}
+
+#[test]
+fn the_moving_parts_reach_the_driver_alone_and_as_often_as_the_answers() {
+    let mut all = session();
+    for (owner, driver) in [(1usize, 2usize), (0, 2), (1, 0)] {
+        let epoch = (owner * 4 + driver) as u32;
+        let (own, drv) = (all[owner].my_id, all[driver].my_id);
+        let (mut got, mut answers) = (Vec::new(), 0);
+        for step in 0..60 {
+            let r = Reply::default();
+            all[owner].answer_driver(Some((drv, epoch, r)));
+            all[owner].send_parts(5, &[(1, 0.5), (4, step as f32)], 1.0 / 60.0);
+            for s in &mut all {
+                s.tick(1.0 / 60.0, &crate::tests::pose(0.0));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+            for (k, s) in all.iter_mut().enumerate() {
+                let parts = s.take_parts();
+                assert!(parts.is_empty() || k == driver, "{k}");
+                got.extend(parts);
+                answers += s.take_control().len();
+            }
+        }
+        assert!(got.len() > 50 && answers > 50, "{} {answers}", got.len());
+        assert!(got.iter().all(|p| p.from == own && p.table == 5 && p.whole));
+        assert_eq!(got[0].values.len(), 2);
+        let last = got.last().unwrap();
+        assert!(last.values.len() == 1 && last.values[0].1 > 50.0);
+        assert!(got.windows(2).all(|w| w[0].sent_ms <= w[1].sent_ms));
+        all[owner].answer_driver(None);
+        assert!(!all[owner].is_driven());
+    }
+}
+
+#[test]
+fn broken_parts_are_refused() {
+    let mut d = Vec::new();
+    head(&mut d, 2, 3, 2, 1);
+    d.extend(7u32.to_le_bytes());
+    d.extend(5u32.to_le_bytes());
+    d.extend([1, 1, 4, 0]);
+    d.extend(0.5f32.to_le_bytes());
+    let parts = decode_parts(&d, P).unwrap();
+    assert_eq!((parts.sent_ms, parts.table), (7, 5));
+    assert_eq!(parts.values, [(4, 0.5)]);
+    assert!(decode(&d, P).is_none(), "no input and no answer");
+    for n in 0..d.len() {
+        assert!(decode_parts(&d[..n], P).is_none(), "{n}");
+    }
+    d.push(0);
+    assert!(decode_parts(&d, P).is_none());
+}

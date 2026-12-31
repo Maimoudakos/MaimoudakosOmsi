@@ -193,6 +193,7 @@ pub(super) fn walker_remote(game: &mut LanGame, pose: &Pose) -> RemoteVehicle {
         car_synced: Default::default(),
         car_synced_strings: Default::default(),
         animations,
+        parts: Default::default(),
         animation_time: None,
         texture_subscription: None,
         script_wait: (0, 0.0),
@@ -556,4 +557,46 @@ fn a_remote_bus_keeps_its_display_variables_once_worked_out() {
     let kept = rv.string_names.as_ref().map(|n| n.0.as_ptr());
     let (d, _) = string_names(&mut rv.string_names, &rv.vehicle);
     assert_eq!(Some(d.as_ptr()), kept, "the second time is the kept list");
+}
+
+/// Whoever drives another player's bus sits at its wheel in that one's place, for everybody.
+#[test]
+fn the_player_at_the_wheel_of_a_bus_sits_there_as_themselves() {
+    use crate::walkers::{at_wheels, guest};
+    let mut game = LanGame::default();
+    let pose = |figure: &str, aboard: Option<(u32, Option<u16>)>| Pose {
+        figure: figure.into(),
+        walker: aboard.map(|(owner, seat)| omsi_net::Walker {
+            aboard: Some(omsi_net::Aboard {
+                owner,
+                local: [0.4, 4.0, 1.0],
+                seat,
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let seat = Some(omsi_net::DRIVER_SEAT);
+    for (id, pose) in [
+        (2, pose("b.hum", Some((1, seat)))),
+        (3, pose("c.hum", Some((1, None)))),
+        (4, pose("d.hum", Some((3, Some(5))))),
+        (5, pose("e.hum", None)),
+    ] {
+        let rv = walker_remote(&mut game, &pose);
+        game.remotes.insert(id, rv);
+    }
+    let seated: Vec<_> = at_wheels(&game, None);
+    assert_eq!(seated.len(), 1);
+    assert_eq!((seated[0].owner, seated[0].who), (1, 2));
+    assert_eq!(seated[0].figure, "b.hum");
+    // the owner (1) sees them there while the wheel is lent to them
+    assert_eq!(guest(&game, 1, Some(2)).as_ref(), seated.first());
+    assert_eq!(guest(&game, 1, None), None);
+    assert_eq!(guest(&game, 1, Some(3)), None, "they only stand in it");
+    assert_eq!(guest(&game, 6, Some(2)), None);
+    // and we see ourselves in the mirrors of the bus we drive
+    game.my_figure = "me.hum".into();
+    let ours = at_wheels(&game, Some(5));
+    assert_eq!((ours[0].owner, ours[0].figure.as_str()), (5, "me.hum"));
 }

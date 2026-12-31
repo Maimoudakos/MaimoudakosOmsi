@@ -509,6 +509,19 @@ fn walker_pose_follows_moving_bus() {
     assert_eq!(aboard.owner, owner);
     assert_eq!(aboard.seat, None);
 
+    // Driving that bus: they see us in its driver's seat, wherever we stood.
+    use omsi_lan::control::Word;
+    let borrowing = &mut app.net.wheel.borrowing;
+    borrowing.hear(owner, Word::Offer, 1);
+    borrowing.answer(true);
+    borrowing.hear(owner, Word::Go, 1);
+    let pose = app.walker_pose().unwrap();
+    assert_eq!(pose.at_wheel_of(), Some(owner));
+    assert!(pose.seated && !pose.crouch);
+    assert_eq!(pose.aboard.unwrap().local, aboard.local);
+    app.net.wheel.borrowing.end();
+    assert_eq!(app.walker_pose().unwrap().at_wheel_of(), None);
+
     // Standing in a traffic bus: the others leave the figure out.
     app.session.on_foot.as_mut().unwrap().inside = Some((BusId::Ai(42), local));
     let pose = app.walker_pose().unwrap();
