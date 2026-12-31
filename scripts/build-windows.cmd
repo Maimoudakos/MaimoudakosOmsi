@@ -36,6 +36,17 @@ rem LICENSE-ANGLE.txt from openOMSI-org/angle-openomsi, see .github/workflows/re
 rem for the "ANGLE (DirectX 11)" graphics API; startup::backend_order skips it without them)
 rem (Steam's library, x64 only: an ARM64 build has no Steam, see crates\omsi-app\build.rs)
 if /i "%TARGET%"=="x86_64-pc-windows-msvc" copy /y "assets\steam_redist\steam_api64.dll" "dist\windows\steam_api64.dll" >nul || goto :failed
+rem (nor does this script bring Microsoft's shader compiler, as the release package does: without
+rem it DirectX 12 takes the old FXC, and the first start stands at "Compiling shaders" for long)
+set "NODXC="
+if not exist "dist\windows\dxcompiler.dll" set "NODXC=1"
+if not exist "dist\windows\dxil.dll" set "NODXC=1"
+if defined NODXC (
+  echo.
+  echo WARNING: dxcompiler.dll or dxil.dll is missing in dist\windows. With DirectX 12 the game can
+  echo stand at "Compiling shaders" for a very long time. Copy both there from a released openOMSI, or from
+  echo bin\x64 ^(ARM64: bin\arm64^) of https://github.com/microsoft/DirectXShaderCompiler/releases
+)
 echo.
 echo Done. Run: "%CD%\dist\windows\openomsi.exe"
 exit /b 0
