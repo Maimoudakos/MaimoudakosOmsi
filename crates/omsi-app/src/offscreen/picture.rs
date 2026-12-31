@@ -572,7 +572,7 @@ impl Offscreen<'_> {
                         renderer,
                         scene,
                         world,
-                        p,
+                        MirrorBus::own(p),
                         lighting,
                         MirrorPick::Turns {
                             budget: 1,
@@ -724,7 +724,7 @@ impl Offscreen<'_> {
                 renderer,
                 scene,
                 world,
-                p,
+                MirrorBus::own(p),
                 lighting,
                 MirrorPick::All(&[]),
                 None,

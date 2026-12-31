@@ -81,6 +81,7 @@ impl App {
                 .map(|d| format!("{}/{}", d.line, d.tour)),
             walker,
             inside_of: self.net.inside_remote,
+            at_wheel_of: self.net.wheel.borrowing.owner(),
             radio_keyed,
             collisions: self.settings.player_collisions && !self.paused,
             waving: driver.is_some_and(|d| d.waving()),

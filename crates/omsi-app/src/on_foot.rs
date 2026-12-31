@@ -219,6 +219,33 @@ impl OnFoot {
         }
     }
 
+    /// Out of the driver's eyes in `bus`, which another player owns and we drive.
+    pub(crate) fn see_from_wheel(
+        &mut self,
+        bus: &omsi_sim::VehicleInstance,
+        camera: Option<&mut omsi_render::Camera>,
+    ) {
+        let Some((_, heading)) = self.bus_turn.filter(|_| self.cam == FootCam::First) else {
+            return;
+        };
+        let look = (wrap(self.yaw as f64 - heading) as f32, self.pitch);
+        let Some((eye, yaw, pitch, roll)) = crate::player::wheel::seat_view(bus, look) else {
+            return;
+        };
+        self.eye = Some(eye);
+        if let Some(cam) = camera {
+            (cam.position, cam.yaw, cam.pitch, cam.roll) = (eye, yaw, pitch, roll);
+        }
+    }
+
+    /// Look this way in the bus one is in (yaw from straight ahead).
+    pub(crate) fn look_ahead(&mut self, yaw: f32, pitch: f32) {
+        if let Some((_, heading)) = self.bus_turn {
+            self.yaw = (heading as f32 + yaw).rem_euclid(360.0);
+            (self.eye_yaw, self.pitch) = (self.yaw, pitch);
+        }
+    }
+
     pub(crate) fn ridden_ai(&self) -> Option<u64> {
         match self
             .seat

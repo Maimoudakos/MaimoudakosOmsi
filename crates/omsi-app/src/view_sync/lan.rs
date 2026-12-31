@@ -226,7 +226,8 @@ pub(crate) fn apply_lan(
                     &v.render,
                     dt.max(1.0 / 120.0),
                     rv.last.walker.is_none(),
-                    false,
+                    // (from their seat only the mirrors show them)
+                    inside && frame.at_wheel_of == Some(*id),
                 );
             }
         }

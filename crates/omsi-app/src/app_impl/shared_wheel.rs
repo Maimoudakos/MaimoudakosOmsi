@@ -62,6 +62,12 @@ impl App {
 
     /// A switch the driver of our bus worked.
     fn work_afar(&mut self, name: &str, down: bool) {
+        if let Some(hand) = wheel::Hand::parse(name) {
+            if let Some(p) = self.player.as_mut() {
+                p.hand_from_afar(hand, down);
+            }
+            return;
+        }
         match name {
             wheel::FLASH => drop(self.game_action_pressed("headlight_flash", down)),
             wheel::SERVICE if down => self.toggle_service(),
@@ -94,7 +100,14 @@ impl App {
                     }
                 }
                 // (the keys held are the other bus's)
-                News::Driving(_) => self.release_vehicle_keys(),
+                News::Driving(id) => {
+                    self.release_vehicle_keys();
+                    let bus = self.net.remotes.remotes.get(&id).map(|b| b.vehicle());
+                    let ahead = bus.and_then(crate::player::wheel::seat_camera);
+                    if let (Some(f), Some(c)) = (self.session.on_foot.as_mut(), ahead) {
+                        f.look_ahead(c.yaw, c.pitch);
+                    }
+                }
                 News::Ended(_) if !own => self.release_vehicle_keys(),
                 _ => {}
             }
@@ -105,6 +118,42 @@ impl App {
             let text = omsi_ui::i18n::tr_fill(text, &[("{name}", &name)]);
             self.service_msg = Some((text, 6.0));
         }
+    }
+
+    /// The switch of the bus we drive under the cursor: its part and its event.
+    pub(crate) fn switch_afar(&self) -> Option<(Option<usize>, String)> {
+        let id = self.net.wheel.borrowing.owner()?;
+        let bus = self.net.remotes.remotes.get(&id)?;
+        let (o, d, spread) = self.cursor_ray_now()?;
+        crate::player::switch_from_cab(bus.vehicle(), o, d, spread)
+    }
+
+    /// The left mouse button in another player's bus: the switches are ours while we drive it.
+    pub(crate) fn click_afar(&mut self, pressed: bool) {
+        let (dx, dy) = std::mem::take(&mut self.input.drag_delta);
+        let held = std::mem::take(&mut self.input.dragging);
+        let found = if pressed { self.switch_afar() } else { None };
+        let Some(p) = self.player.as_mut() else {
+            return;
+        };
+        if pressed {
+            self.input.dragging = found.is_some_and(|(part, ev)| p.wheel.grab(part, &ev));
+        } else if held {
+            p.drag(dx, dy);
+            p.wheel.let_go(self.input.buttons_held.1);
+        }
+    }
+
+    /// The mouse wheel over a switch of the bus we drive. False: there is none.
+    pub(crate) fn notch_afar(&mut self, by: f32) -> bool {
+        // (as in the own bus: the wheel turns the front part's switches)
+        let Some((None, ev)) = self.switch_afar() else {
+            return false;
+        };
+        if let Some(p) = self.player.as_mut() {
+            p.wheel.notch(by, &ev);
+        }
+        true
     }
 
     /// Can we drive the bus of player `id`: we are in it, it is here as itself, and our own

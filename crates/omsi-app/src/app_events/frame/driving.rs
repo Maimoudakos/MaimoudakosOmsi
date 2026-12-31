@@ -173,6 +173,7 @@ pub(super) fn player_step(cx: PlayerStepCx, dt: f32) {
                 p.drag(dx, dy);
             }
         }
+        p.drag_from_afar();
         // (not in the headset: the player's own head moves there, and a head
         // thrown about by the bus on top of it made the whole cab sway and
         // shift before the eyes)

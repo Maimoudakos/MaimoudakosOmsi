@@ -4,7 +4,7 @@
 
 use crate::control::{Borrowing, Lending, News, Told, Word};
 use omsi_net::LanSession;
-use omsi_net::control::{Axes, Body};
+use omsi_net::control::{Axes, Body, MAX_NAME};
 
 /// A bus nobody has a foot on is braked over this long (s).
 const BRAKING: f32 = 1.5;
@@ -18,6 +18,57 @@ pub const GEAR_DOWN: &str = "@gear_down";
 pub const SALOON: &str = "@saloon";
 pub const FLASH: &str = "@flash";
 
+/// The movement of a held switch goes out this often (s): the owner confirms each message.
+const DRAG_EVERY: f32 = 1.0 / 30.0;
+/// The farthest one message moves a switch (pixels).
+const DRAG_FAR: f32 = 500.0;
+
+/// What the mouse does to the bus's switches (`[mouseevent]`), as it goes to the owner's game.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Hand<'a> {
+    /// The switch with this event is pressed, or let go: in a coupled part (its number) or the
+    /// bus itself.
+    Hold(Option<usize>, &'a str),
+    /// The mouse moved with the switch held (pixels).
+    Drag(f32, f32),
+    /// The mouse wheel turned a switch of the bus by this much.
+    Notch(f32, &'a str),
+    /// The hand is off the switch and leaves it pressed.
+    Keep,
+}
+
+impl<'a> Hand<'a> {
+    fn name(self) -> String {
+        match self {
+            Hand::Hold(part, event) => format!("@m{} {event}", part.map_or(0, |k| k + 1)),
+            Hand::Drag(x, y) => format!("@d{x:.1} {y:.1}"),
+            Hand::Notch(by, event) => format!("@n{by:.1} {event}"),
+            Hand::Keep => "@k".into(),
+        }
+    }
+
+    pub fn parse(name: &'a str) -> Option<Hand<'a>> {
+        let moved = |s: &str| {
+            let v = s.parse::<f32>().ok().filter(|v| v.is_finite())?;
+            Some(v.clamp(-DRAG_FAR, DRAG_FAR))
+        };
+        if name == "@k" {
+            return Some(Hand::Keep);
+        }
+        let (what, rest) = name.strip_prefix('@')?.split_at_checked(1)?;
+        let (first, second) = rest.split_once(' ')?;
+        match what {
+            "m" => Some(Hand::Hold(
+                first.parse::<usize>().ok()?.checked_sub(1),
+                second,
+            )),
+            "d" => Some(Hand::Drag(moved(first)?, moved(second)?)),
+            "n" => Some(Hand::Notch(moved(first)?, second)),
+            _ => None,
+        }
+    }
+}
+
 /// Who works this bus, when it is not simply its own player.
 #[derive(Default)]
 pub struct Wheel {
@@ -26,6 +77,8 @@ pub struct Wheel {
     pub afar: Option<Axes>,
     lent: Option<Away>,
     hold: Option<Hold>,
+    /// The switch another player holds with their mouse, and its movement not yet done here.
+    pub hand: Option<(f32, f32)>,
 }
 
 /// This player at the wheel of another's bus.
@@ -38,6 +91,8 @@ pub struct Away {
     /// The switches worked since they were last taken, and those held down.
     out: Vec<(String, bool)>,
     held: Vec<String>,
+    /// The switch the mouse holds, its movement not yet sent, and since when.
+    mouse: Option<(String, (f32, f32), f32)>,
 }
 
 /// The bus come back to its own player: braked until they press a pedal that was let go.
@@ -59,6 +114,21 @@ impl Away {
         }
         self.out.push((name.to_string(), down));
     }
+
+    fn say(&mut self, hand: Hand) {
+        // (let go at once: nothing is left held by it)
+        self.out.push((hand.name(), false));
+    }
+
+    fn send_moved(&mut self) {
+        if let Some((_, moved, since)) = self.mouse.as_mut() {
+            let (x, y) = std::mem::take(moved);
+            *since = 0.0;
+            if (x, y) != (0.0, 0.0) {
+                self.say(Hand::Drag(x, y));
+            }
+        }
+    }
 }
 
 impl Wheel {
@@ -79,6 +149,49 @@ impl Wheel {
     /// The same for one pressed and let go at once.
     pub fn sent_tap(&mut self, name: &str) -> bool {
         self.sent(name, true) && self.sent(name, false)
+    }
+
+    /// The mouse presses a switch of the bus driven. False: it cannot be told there.
+    pub fn grab(&mut self, part: Option<usize>, event: &str) -> bool {
+        self.let_go(false);
+        let name = Hand::Hold(part, event).name();
+        let Some(l) = self.lent.as_mut().filter(|_| name.len() <= MAX_NAME) else {
+            return false;
+        };
+        l.work(&name, true);
+        l.mouse = Some((name, (0.0, 0.0), 0.0));
+        true
+    }
+
+    /// The mouse moved with that switch held. False: this player drives their own bus.
+    pub fn drag(&mut self, dx: f32, dy: f32) -> bool {
+        if let Some((_, moved, _)) = self.lent.as_mut().and_then(|l| l.mouse.as_mut()) {
+            *moved = (moved.0 + dx, moved.1 + dy);
+        }
+        self.away()
+    }
+
+    /// The mouse lets that switch go; `keep`: and leaves it pressed.
+    pub fn let_go(&mut self, keep: bool) {
+        let Some(l) = self.lent.as_mut() else { return };
+        l.send_moved();
+        let Some((name, ..)) = l.mouse.take() else {
+            return;
+        };
+        if keep {
+            l.held.retain(|h| *h != name);
+            l.say(Hand::Keep);
+        } else {
+            l.work(&name, false);
+        }
+    }
+
+    /// A notch of the mouse wheel over a switch of the bus driven.
+    pub fn notch(&mut self, by: f32, event: &str) {
+        let hand = Hand::Notch(by, event);
+        if let Some(l) = self.lent.as_mut().filter(|_| hand.name().len() <= MAX_NAME) {
+            l.say(hand);
+        }
     }
 
     /// Take the wheel of another's bus, at this speed and with this tightest curvature (each
@@ -131,6 +244,12 @@ impl Wheel {
     pub fn pedals(&mut self, dt: f32, own: Axes) -> (f32, f32) {
         if let Some(l) = self.lent.as_mut() {
             l.axes = own;
+            if let Some((_, _, since)) = l.mouse.as_mut() {
+                *since += dt;
+                if *since >= DRAG_EVERY {
+                    l.send_moved();
+                }
+            }
             return (0.0, 1.0);
         }
         if let Some(a) = self.afar {
@@ -315,3 +434,7 @@ pub fn afar_key(name: &str) -> i32 {
     name.hash(&mut h);
     h.finish() as i32 | i32::MIN
 }
+
+#[cfg(test)]
+#[path = "shared_wheel_tests.rs"]
+mod tests;

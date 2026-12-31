@@ -376,6 +376,8 @@ impl Player {
     }
 
     pub(crate) fn click(&mut self, origin: DVec3, dir: Vec3, spread: f32) -> Option<usize> {
+        // (the switch another player holds is out of their hand)
+        self.wheel.hand = None;
         match self.pick_click(origin, dir, spread) {
             Some(target) => Some(self.click_target(target)),
             None => {
@@ -489,6 +491,9 @@ impl Player {
     /// movement in `mouse_x` / `mouse_y`, which is how the rotary knobs, the sun blind, the
     /// driver's window and the ignition key are operated.
     pub(crate) fn drag(&mut self, dx: f32, dy: f32) {
+        if self.wheel.drag(dx, dy) {
+            return;
+        }
         // A click waiting for its frame takes the motion that comes after it (it is dragged
         // once it is pressed); a control let go before its frame is not dragged any more.
         if let Some(click) = self.unframed_click.as_mut() {
@@ -545,6 +550,11 @@ impl Player {
         else {
             return;
         };
+        self.wheel_event(&ev, amount);
+    }
+
+    /// The same for the switch of event `ev`.
+    pub(crate) fn wheel_event(&mut self, ev: &str, amount: f32) {
         // vertical, like the wheel itself: that is the axis the knobs, the sun blind and
         // the ignition key read (mouse_x belongs to the driver's window and the light
         // rotary, which stay a drag)
@@ -558,6 +568,7 @@ impl Player {
     /// momentary switch stays where the hand left it (a pedal held down for the steering
     /// column's adjustment, #769) until it is clicked and let go again.
     pub(crate) fn release_keeping(&mut self) {
+        self.wheel.let_go(true);
         if let Some(i) = self.pressed_mesh.take() {
             let def = &self.vehicle.ty.model.meshes[self.vehicle.ty.meshes[i].def_index];
             log::info!(
@@ -605,6 +616,7 @@ impl Player {
     }
 
     fn release_mouse(&mut self, allow_auto_drag: bool) {
+        self.wheel.let_go(false);
         if let Some(click) = self.unframed_click.as_mut() {
             click.let_go(allow_auto_drag);
             return;

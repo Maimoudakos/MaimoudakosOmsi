@@ -133,3 +133,86 @@ fn the_games_own_switches_travel_too() {
     assert_eq!(pressed, ["door_2", "blinker_warn_toggle", SALOON, FLASH]);
     assert_eq!(out.len(), 8, "each let go again: {out:?}");
 }
+
+/// Another player's bus, with a knob that is dragged with the mouse.
+fn bus_with_knob() -> Player {
+    let mut p = crate::spawn::cabin_input_tests::player();
+    p.pressed_mesh = None;
+    p
+}
+
+/// What `own`'s mouse did, done in the bus of `other`; how many messages it took.
+fn deliver(own: &mut Player, other: &mut Player) -> usize {
+    own.wheel.pedals(0.05, Axes::default());
+    let out = own.wheel.take_sent().1;
+    for (name, down) in &out {
+        other.hand_from_afar(Hand::parse(name).unwrap(), *down);
+    }
+    other.drag_from_afar();
+    out.len()
+}
+
+#[test]
+fn the_mouse_of_one_player_turns_a_knob_of_the_other_ones_bus() {
+    let (mut own, mut other) = (bus_with_knob(), bus_with_knob());
+    own.wheel.drive_other(0.0, 0.1);
+    assert!(own.wheel.grab(None, "knob"));
+    own.drag(0.0, 10.0);
+    deliver(&mut own, &mut other);
+    other.settle_click();
+    own.drag(0.0, 10.0);
+    deliver(&mut own, &mut other);
+    assert!((var(&other, "value") - 0.6).abs() < 1e-5);
+    assert_eq!(var(&other, "releases"), 0.0);
+    own.release();
+    deliver(&mut own, &mut other);
+    assert_eq!(var(&other, "releases"), 1.0);
+    assert!(other.pressed_mesh.is_none() && other.wheel.hand.is_none());
+    own.wheel.notch(-10.0, "knob");
+    deliver(&mut own, &mut other);
+    assert!((var(&other, "value") - 0.5).abs() < 1e-5);
+    // a switch that bus does not have
+    own.wheel.grab(None, "nothing");
+    own.wheel.grab(Some(3), "knob");
+    deliver(&mut own, &mut other);
+    assert!(other.pressed_mesh.is_none());
+    // and nothing of it touched their own
+    assert_eq!((var(&own, "value"), var(&own, "releases")), (0.4, 0.0));
+}
+
+#[test]
+fn a_switch_the_owner_takes_hold_of_is_out_of_the_drivers_hand() {
+    let mut p = bus_with_knob();
+    p.hand_from_afar(Hand::Hold(None, "knob"), true);
+    p.settle_click();
+    p.click(DVec3::ZERO, glam::Vec3::Y, 0.0);
+    p.settle_click();
+    let value = var(&p, "value");
+    p.pressed_mesh = Some(0);
+    p.hand_from_afar(Hand::Drag(0.0, 50.0), false);
+    p.drag_from_afar();
+    p.hand_from_afar(Hand::Hold(None, "knob"), false);
+    assert_eq!(var(&p, "value"), value);
+    assert_eq!(p.pressed_mesh, Some(0), "the owner still holds it");
+}
+
+#[test]
+fn the_driver_sees_from_the_seat_and_leans_with_the_bus() {
+    let mut v = bus().vehicle;
+    assert!(seat_view(&v, (0.0, 0.0)).is_none(), "no camera, no view");
+    let cam = |x| omsi_vehicle::Camera {
+        pos: [x, 5.0, 2.0],
+        ..Default::default()
+    };
+    let ty = std::sync::Arc::make_mut(&mut v.ty);
+    ty.def.cameras_driver = vec![cam(9.0), cam(-0.6)];
+    ty.def.camera_std = 1;
+    v.position = DVec3::new(100.0, 200.0, 10.0);
+    let rot = v.body_rotation();
+    let (eye, yaw, pitch, _) = seat_view(&v, (30.0, -10.0)).unwrap();
+    let seat = glam::Vec3::new(-0.6, 5.0, 2.0) + super::super::EYE_NUDGE;
+    let want = v.position + rot.transform_vector3(seat).as_dvec3();
+    assert!((eye - want).length() < 1e-4, "{eye} {want}");
+    let (_, ahead, ..) = seat_view(&v, (0.0, 0.0)).unwrap();
+    assert!((yaw - ahead - 30.0).abs() < 1e-3 && (pitch + 10.0).abs() < 1e-3);
+}

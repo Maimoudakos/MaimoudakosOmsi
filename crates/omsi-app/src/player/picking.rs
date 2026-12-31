@@ -90,6 +90,27 @@ pub(crate) fn pick_in(
     None
 }
 
+/// The switch a ray from the cab picks, of the bus or its coupled parts: the part (None the
+/// bus itself) and its event.
+pub(crate) fn switch_from_cab(
+    v: &omsi_sim::VehicleInstance,
+    origin: DVec3,
+    dir: Vec3,
+    spread: f32,
+) -> Option<(Option<usize>, String)> {
+    let (part, ty, i) = match pick_in(v, origin, dir, spread, Reach::ANY, false) {
+        Some((i, _)) => (None, &v.ty, i),
+        None => {
+            let ((k, i), _) = pick_trailer_in(v, origin, dir, spread, Reach::ANY, false)?;
+            (Some(k), &v.trailers[k].ty, i)
+        }
+    };
+    let event = ty.model.meshes[ty.meshes[i].def_index]
+        .mouse_event
+        .clone()?;
+    Some((part, event))
+}
+
 /// How far a switch may stand behind the nearest part that hides it, along the ray through
 /// the cursor, and still take the click: a button flush with its panel, or a hair behind its
 /// face where the two were modelled as one surface, stays reachable.

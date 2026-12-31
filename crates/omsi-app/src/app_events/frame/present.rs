@@ -711,13 +711,17 @@ impl App {
         let vr_active = self.xr.vr.is_some();
         #[cfg(not(windows))]
         let vr_active = false;
+        // (at the wheel of another player's bus it is that one's mirrors that are looked into)
+        let driven = self.net.wheel.borrowing.owner();
+        let driven = driven.filter(|id| self.net.inside_remote == Some(*id));
+        let bus = match driven.and_then(|id| Some((id, self.net.remotes.remotes.get(&id)?))) {
+            Some((id, b)) => Some(MirrorBus::driven(b.vehicle(), id)),
+            None => self.player.as_ref().map(MirrorBus::own),
+        };
+        let near = bus.is_some_and(|b| (b.vehicle.position - cam.position).length() < 12.0);
         let mirrors_shown = self.settings.mirror_size != 0
             && self.settings.mirror_refresh != "off"
-            && (self.cam.in_cab
-                || self
-                    .player
-                    .as_ref()
-                    .is_some_and(|p| (p.vehicle.position - cam.position).length() < 12.0));
+            && (self.cam.in_cab || near);
         self.gfx.sim_view.people.mirror_hz = Self::mirror_hz(
             vr_active,
             mirrors_shown,
@@ -769,7 +773,7 @@ impl App {
                     r,
                     scene,
                     w,
-                    p,
+                    MirrorBus::own(p),
                     lighting,
                     MirrorPick::Only(&panel_cams),
                     Some(view),
@@ -796,11 +800,7 @@ impl App {
                     (s.config.width, s.config.height),
                 ))
             };
-            let near = self
-                .player
-                .as_ref()
-                .is_some_and(|p| (p.vehicle.position - cam.position).length() < 12.0);
-            if let (Some(w), Some(p)) = (self.world.as_ref(), self.player.as_ref()) {
+            if let (Some(w), Some(p)) = (self.world.as_ref(), bus) {
                 if self.cam.in_cab || near {
                     let redraw = render_mirrors(
                         r,
@@ -819,7 +819,7 @@ impl App {
             }
         } else if self.settings.mirror_refresh == "off" {
             self.gfx.mirror_budget = 0.0;
-            if let (Some(w), Some(p)) = (self.world.as_ref(), self.player.as_ref()) {
+            if let (Some(w), Some(p)) = (self.world.as_ref(), bus) {
                 let since = match &self.gfx.frozen_mirrors {
                     Some(m) if m.bus == p.uid => m.since,
                     _ => -1.0,
@@ -828,7 +828,7 @@ impl App {
                 // (and while the driver turns a mirror, so it can be aimed)
                 if since < 0.0
                     || (since < MIRROR_FREEZE_REDRAW && next >= MIRROR_FREEZE_REDRAW)
-                    || p.mirrors_dirty
+                    || p.dirty
                 {
                     let redraw = render_mirrors(
                         r,
@@ -850,9 +850,7 @@ impl App {
                 });
             }
         } else {
-            let mirrors = self
-                .player
-                .as_ref()
+            let mirrors = bus
                 .map(|p| p.vehicle.ty.def.cameras_reflexion.len())
                 .unwrap_or(0);
             let rate = {
@@ -894,11 +892,6 @@ impl App {
             };
             // (in the cab, and from outside too while the bus is near: its
             // mirrors are seen from the pavement and stood frozen)
-            let near = self
-                .player
-                .as_ref()
-                .zip(self.camera.as_ref())
-                .is_some_and(|(p, c)| (p.vehicle.position - c.position).length() < 12.0);
             let draw_limit = if vr_active {
                 if self.cam.in_cab || near {
                     vr_mirror_updates(&mut self.gfx.mirror_budget, raw_dt, rate, mirrors)
@@ -919,7 +912,7 @@ impl App {
             };
             if vr_active && rate < 0.0 && draw_limit > 0 {
                 // Every frame is an explicit opt-out from the redraw budget.
-                if let (Some(w), Some(p)) = (self.world.as_ref(), self.player.as_ref()) {
+                if let (Some(w), Some(p)) = (self.world.as_ref(), bus) {
                     let redraw = render_mirrors(
                         r,
                         scene,
@@ -935,7 +928,7 @@ impl App {
                     self.gfx.mirrors_drawn += redraw.drawn;
                 }
             } else if draw_limit > 0 && (self.cam.in_cab || near) {
-                if let (Some(w), Some(p)) = (self.world.as_ref(), self.player.as_ref()) {
+                if let (Some(w), Some(p)) = (self.world.as_ref(), bus) {
                     let redraw = render_mirrors(
                         r,
                         scene,

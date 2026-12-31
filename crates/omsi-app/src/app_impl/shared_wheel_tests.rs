@@ -115,3 +115,40 @@ fn an_offer_from_a_bus_we_are_not_in_is_refused() {
         );
     })
 }
+
+#[test]
+fn a_switch_the_driver_holds_with_the_mouse_goes_up_when_the_bus_is_taken_back() {
+    lent(|app, n| {
+        let mut knob = crate::spawn::cabin_input_tests::player();
+        knob.pressed_mesh = None;
+        knob.uid = app.player.as_ref().unwrap().uid;
+        app.player = Some(knob);
+        app.wheel_word(DRIVER, Word::Yes, n);
+        let sent = [("@m0 knob", true), ("@d0.0 10.0", false)];
+        let events = sent.map(|(name, down)| Event {
+            down,
+            name: name.into(),
+        });
+        drive(app, n, 1, 0.0, events.into());
+        app.tick_wheel(0.016);
+        let p = app.player.as_mut().unwrap();
+        assert_eq!(p.pressed_mesh, Some(0));
+        p.settle_click();
+        p.drag_from_afar();
+        assert!((p.vehicle.var("value").unwrap() - 0.5).abs() < 1e-5);
+        app.wheel_do("back", DRIVER);
+        let p = app.player.as_ref().unwrap();
+        assert!(p.pressed_mesh.is_none());
+        assert_eq!(p.vehicle.var("releases"), Some(1.0));
+    })
+}
+
+#[test]
+fn a_click_without_a_bus_to_drive_holds_nothing() {
+    lent(|app, _| {
+        app.input.dragging = true;
+        app.click_afar(true);
+        assert!(!app.input.dragging);
+        assert!(!app.notch_afar(1.0));
+    })
+}

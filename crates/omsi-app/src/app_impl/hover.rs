@@ -162,8 +162,10 @@ impl App {
                     self.cockpit_cursor_ray(cam, (s.config.width, s.config.height));
                 p.hovered_part(o, d, spread)
             }
-            // (in another player's bus nothing is offered: its switches are the driver's)
-            _ => (None, false),
+            // (in another player's bus: its switches are the driver's)
+            _ => self
+                .switch_afar()
+                .map_or((None, false), |(_, ev)| (Some((ev, true)), true)),
         };
         let (found, hand) = found;
         let (found, hand) = if let (Some(found), true) = (found.as_ref(), hand) {

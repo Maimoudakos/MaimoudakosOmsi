@@ -415,6 +415,8 @@ pub struct LanInput<'a> {
     pub walker: Option<omsi_net::Walker>,
     /// We stand or sit in this player's bus: it is drawn from inside.
     pub inside_of: Option<u32>,
+    /// We drive this player's bus: our eyes are where their driver's are.
+    pub at_wheel_of: Option<u32>,
     /// We are holding the radio key (session-wide voice).
     pub radio_keyed: bool,
     /// Our bus may collide with the other players' (`player_collisions`, not while paused).

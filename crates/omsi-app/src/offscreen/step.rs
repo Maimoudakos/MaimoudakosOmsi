@@ -910,6 +910,7 @@ impl Offscreen<'_> {
                 tour: duty.as_ref().map(|d| format!("{}/{}", d.line, d.tour)),
                 walker: None,
                 inside_of: None,
+                at_wheel_of: None,
                 radio_keyed: false,
                 collisions: settings.player_collisions,
                 waving: false,
