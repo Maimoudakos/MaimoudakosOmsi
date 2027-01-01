@@ -35,7 +35,8 @@ controller's buttons for the same actions work as well. Your own bus keeps the v
 - The seat position, field of view and mirrors you set up for that bus in your own game. Its own files count.
 - Switches clicked from the outside view. (The passenger view and the seat work.)
 - A switch whose name is longer than 80 characters. The click does nothing.
-- Force feedback of a steering wheel.
+- Force feedback has the centring, the damping and the engine. Kerbs, road bumps and the pull of a fast turn are
+  missing, as they come from the physics in the owner's game.
 - The pantograph key of a rail vehicle.
 - VR has not been tested.
 - AI traffic and passengers are made round each player's own bus. Far from the owner's bus there may be none.
@@ -68,7 +69,7 @@ For each bus, with the owner (A) watching beside the driver (B):
 3. **Switches.** Click each switch of the dashboard ten times at a normal pace. Count what A sees: ten presses, none
    stuck, none twice. Tap the high beam flash: it goes out again.
 4. **Steering.** Five minutes: hold the middle, small corrections, quick left and right, full lock at walking pace.
-   Once with the keys alone, and once with a controller plugged in but not touched.
+   Once with the keys alone, and once with a controller plugged in but not touched, and once with a steering wheel.
 5. **Views.** F1, F2, F3, F4 and F1 again, while driving and while standing. Each shows the bus B drives. Turn and
    zoom in each. The mirrors are right.
 6. **Both at once.** A takes B's bus too. Repeat 3 to 5 for a minute each.

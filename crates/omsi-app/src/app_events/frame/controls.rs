@@ -6,7 +6,7 @@ use super::*;
 impl App {
     /// The tutorial's pages, then the game controllers: their axes this frame (returned with
     /// their buttons' key actions), the cursor hidden while they drive, their force feedback.
-    pub(super) fn frame_controllers(
+    pub(crate) fn frame_controllers(
         &mut self,
         dt: f32,
     ) -> (crate::controllers::Analog, Vec<(String, bool)>) {
@@ -47,7 +47,10 @@ impl App {
         ctl.ff_fade = self.settings.ff_fade;
         // ("as the bus": the player's wheel turns as far as the cab's, at every angle, #4154)
         let as_bus = self.settings.wheel_lock == crate::settings::WHEEL_LOCK_BUS;
-        let bus = self.player.as_ref().filter(|_| as_bus).map(|p| &p.vehicle);
+        // (the bus driven, which may be another player's; its physics are in their game)
+        let driven = self.net.driven(self.player.as_ref());
+        let bus = driven.as_ref().filter(|_| as_bus).map(|d| d.vehicle);
+        let rigid = (self.player.as_ref()).is_some_and(|p| p.vehicle.rigid.is_some());
         if bus.is_none() {
             // (no bus, or not "as the bus": the next bus may come at the same address)
             self.input.cab_wheel_lock = None;
@@ -75,7 +78,7 @@ impl App {
         // (the curve undoes the rigid body's `atan` steering; simple physics turns the axle
         // in proportion to the wheel already)
         let axle_lock = bus
-            .filter(|v| lock >= 45.0 && v.rigid.is_some())
+            .filter(|_| lock >= 45.0 && rigid)
             .map_or(0.0, |v| v.physics.max_steer_deg.to_radians());
         ctl.steer_gain = if lock >= 45.0 {
             (self.settings.wheel_range / lock).clamp(0.1, 20.0)
@@ -179,28 +182,25 @@ impl App {
         // the bus's force feedback (OMSI's FF_Vib_Amp, and on a wheel its forces)
         // (in every view of the bus - the wheel went slack outside and in the
         // passenger view)
-        let driving = self
-            .player
-            .as_ref()
-            .filter(|_| matches!(self.view.as_str(), "driver" | "outside" | "pax") && !self.paused);
-        let kmh = driving
-            .map(|p| p.vehicle.physics.velocity_kmh())
-            .unwrap_or(0.0);
-        let wheel_bump = ctl.wheel_bump(driving.map(|p| &p.vehicle), kmh, dt);
+        // (and at the wheel of another player's bus: slack there, a wheel had nothing to steady
+        // it about its middle)
+        let afar = self.view == "foot" && self.player.as_ref().is_some_and(|p| p.wheel.away());
+        let driving = (self.net.driven(self.player.as_ref())).filter(|_| {
+            (afar || matches!(self.view.as_str(), "driver" | "outside" | "pax")) && !self.paused
+        });
+        let kmh = driving.as_ref().map_or(0.0, |d| d.speed);
+        let driving = driving.map(|d| d.vehicle);
+        let wheel_bump = ctl.wheel_bump(driving.filter(|_| !afar), kmh, dt);
         let vib = (
-            driving
-                .and_then(|p| p.vehicle.var("FF_Vib_Amp"))
-                .unwrap_or(0.0),
-            driving
-                .and_then(|p| p.vehicle.var("FF_Vib_Period"))
-                .unwrap_or(0.0),
+            driving.and_then(|v| v.var("FF_Vib_Amp")).unwrap_or(0.0),
+            driving.and_then(|v| v.var("FF_Vib_Period")).unwrap_or(0.0),
         );
-        let curb_kick = ctl.curb_kick(driving.and_then(|p| p.vehicle.rigid.as_ref()));
+        let curb_kick = ctl.curb_kick(driving.and_then(|v| v.rigid.as_ref()));
         ctl.feedback(crate::controllers::FfInput {
             on: driving.is_some(),
             kmh,
             lateral_accel: driving
-                .and_then(|p| p.vehicle.rigid.as_ref())
+                .and_then(|v| v.rigid.as_ref())
                 .map(|r| r.accel_body.x)
                 .unwrap_or(0.0),
             wheel_bump,
@@ -210,16 +210,16 @@ impl App {
             vib_period: vib.1,
             // what the bus is standing on and running on: the road's own grain
             // (`StreetCond`: 0 dry, 1 wet, 2 snow) and the engine
-            street_cond: driving.map(|p| p.vehicle.host.street_cond).unwrap_or(0.0),
+            street_cond: driving.map(|v| v.host.street_cond).unwrap_or(0.0),
             surface: driving
-                .and_then(|p| p.vehicle.rigid.as_ref())
+                .and_then(|v| v.rigid.as_ref())
                 .and_then(|r| r.wheels.first())
                 .map(|w| w.surface),
             engine_rpm: driving
-                .and_then(|p| omsi_sim::startup::engine_rpm(&p.vehicle))
+                .and_then(|v| omsi_sim::startup::engine_rpm(v))
                 .unwrap_or(0.0),
             engine_load: driving
-                .map(|p| p.vehicle.physics.controls.throttle.clamp(0.0, 1.0))
+                .map(|v| v.physics.controls.throttle.clamp(0.0, 1.0))
                 .unwrap_or(0.0),
             micro: 0.0,
             dt,
