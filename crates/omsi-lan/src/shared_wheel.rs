@@ -6,6 +6,9 @@ use crate::control::{Asking, Borrowing, Lending, News, Told, Word};
 use omsi_net::LanSession;
 use omsi_net::control::{Axes, Body, MAX_NAME};
 
+mod shots;
+pub use shots::{Shot, View};
+
 /// A bus nobody has a foot on is braked over this long (s).
 const BRAKING: f32 = 1.5;
 /// A pedal below this is let go.
@@ -94,12 +97,15 @@ pub struct Away {
     axes: Axes,
     /// The switches worked since they were last taken, and those held down.
     out: Vec<(String, bool)>,
-    held: Vec<String>,
+    /// (and since when by `clock`, which counts the seconds at that wheel)
+    held: Vec<(String, f32)>,
+    clock: f32,
     /// The switch the mouse holds, its movement not yet sent, and since when.
     mouse: Option<(String, (f32, f32), f32)>,
     /// The driver's camera chosen there, counted from its standard one. (This bus's own stay
     /// as they are.)
     cam: usize,
+    shots: shots::Shots,
 }
 
 /// The bus come back to its own player: braked until they press a pedal that was let go.
@@ -111,12 +117,19 @@ struct Hold {
 
 impl Away {
     fn work(&mut self, name: &str, down: bool) {
-        let at = self.held.iter().position(|h| h.eq_ignore_ascii_case(name));
+        let at = self
+            .held
+            .iter()
+            .position(|h| h.0.eq_ignore_ascii_case(name));
         match (down, at) {
-            (true, None) => self.held.push(name.to_string()),
+            (true, None) => self.held.push((name.to_string(), self.clock)),
             // (pressed before we took that wheel: it was this bus's)
             (false, None) => return,
-            (false, Some(k)) => drop(self.held.swap_remove(k)),
+            (false, Some(k)) => {
+                let (_, since) = self.held.swap_remove(k);
+                let held = crate::control::held_for(name, self.clock - since);
+                self.out.extend(held.map(|said| (said, false)));
+            }
             (true, Some(_)) => {}
         }
         self.out.push((name.to_string(), down));
@@ -194,20 +207,6 @@ impl Wheel {
         self.lent.as_ref().map(|l| l.cam)
     }
 
-    /// The next (or the previous, `back`) of its `count` cameras. None: there is no other.
-    pub fn next_camera(&mut self, back: bool, count: usize) -> Option<usize> {
-        let l = self.lent.as_mut().filter(|_| count > 1)?;
-        l.cam = (l.cam + if back { count - 1 } else { 1 }) % count;
-        Some(l.cam)
-    }
-
-    /// The standard camera there again.
-    pub fn first_camera(&mut self) {
-        if let Some(l) = self.lent.as_mut() {
-            l.cam = 0;
-        }
-    }
-
     /// The same for one pressed and let go at once.
     pub fn sent_tap(&mut self, name: &str) -> bool {
         self.sent(name, true) && self.sent(name, false)
@@ -241,7 +240,7 @@ impl Wheel {
             return;
         };
         if keep {
-            l.held.retain(|h| *h != name);
+            l.held.retain(|h| h.0 != name);
             l.say(Hand::Keep);
         } else {
             l.work(&name, false);
@@ -311,6 +310,7 @@ impl Wheel {
     pub fn pedals(&mut self, dt: f32, own: Axes) -> (f32, f32) {
         if let Some(l) = self.lent.as_mut() {
             l.axes = own;
+            l.clock += dt;
             if let Some((_, _, since)) = l.mouse.as_mut() {
                 *since += dt;
                 if *since >= DRAG_EVERY {
@@ -662,17 +662,6 @@ pub fn seat_camera(
 pub fn seat_cameras(v: &omsi_sim::VehicleInstance) -> usize {
     let coupled = v.trailers.iter().map(|t| t.ty.def.cameras_driver.len());
     v.ty.def.cameras_driver.len() + coupled.sum::<usize>()
-}
-
-/// The keys of the driver's cameras, which work in another player's bus as in the own one.
-pub fn is_seat_camera_action(name: &str) -> bool {
-    [
-        "view_interiorcam_minus",
-        "view_interiorcam_plus",
-        "view_reset_direction",
-        "view_reset_all_directions",
-    ]
-    .contains(&name)
 }
 
 /// The views out of the own bus's seats, which are nobody's on foot while a wheel is lent.

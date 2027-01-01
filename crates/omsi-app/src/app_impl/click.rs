@@ -63,7 +63,7 @@ impl App {
         }
         // in another player's bus: a passenger, whose clicks work nothing of it (they
         // went to the driver's game, which worked its switches for them), or its driver
-        if self.view == "foot" && self.net.inside_remote.is_some() {
+        if self.view == "foot" && (self.net.inside_remote.is_some() || self.outside_afar()) {
             self.click_afar(pressed);
             return;
         }

@@ -133,7 +133,7 @@ fn the_maps_show_a_player_where_they_are() {
 }
 
 /// A real, asset-free RemoteVehicle for testing the already-drawn player path.
-pub(super) fn walker_remote(game: &mut LanGame, pose: &Pose) -> RemoteVehicle {
+pub(crate) fn walker_remote(game: &mut LanGame, pose: &Pose) -> RemoteVehicle {
     let ty = Arc::new(omsi_sim::VehicleType {
         def: omsi_vehicle::Vehicle {
             axles: [-3.0, 3.0]
@@ -159,45 +159,13 @@ pub(super) fn walker_remote(game: &mut LanGame, pose: &Pose) -> RemoteVehicle {
     });
     let vehicle =
         omsi_sim::VehicleInstance::new(ty, omsi_sim::host::VehicleHost::new(Default::default()));
-    let table = sync_table(game, &vehicle);
-    let animations = animation_sync::Animations::new(table.animations.clone());
     RemoteVehicle {
-        vehicle,
-        name: pose.name.clone(),
-        table,
         target: (DVec3::ZERO, 0.0),
-        rear: Vec::new(),
         pose_seen: (DVec3::ZERO, Instant::now()),
         doors: Vec::new(),
         suspension: Vec::new(),
         values: Vec::new(),
-        odometer: 0.0,
-        horn: false,
-        hof: None,
-        shown: Default::default(),
-        stand_in: false,
-        fallback: false,
-        read_failed: None,
-        made_gen: 0,
-        made_known: Default::default(),
-        made_reading: None,
-        last: pose.clone(),
-        made_as: (pose.bus.clone(), pose.paint.clone(), pose.content.clone()),
-        track: Default::default(),
-        vars: None,
-        local_schema: None,
-        remote_schema: None,
-        synced: Default::default(),
-        synced_strings: Default::default(),
-        cars: Default::default(),
-        car_synced: Default::default(),
-        car_synced_strings: Default::default(),
-        animations,
-        parts: Default::default(),
-        animation_time: None,
-        texture_subscription: None,
-        script_wait: (0, 0.0),
-        string_names: None,
+        ..RemoteVehicle::new(game, vehicle, pose)
     }
 }
 

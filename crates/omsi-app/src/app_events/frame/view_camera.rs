@@ -10,7 +10,7 @@ impl App {
         if matches!(self.view.as_str(), "free" | "foot") || self.player.is_none() {
             self.input.touch.clear_camera_arrows();
         }
-        if self.view != "outside" {
+        if self.view != "outside" && !self.outside_afar() {
             self.cam.cinema = None;
         }
         if self.view != "free" && self.view != "foot" {

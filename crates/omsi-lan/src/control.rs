@@ -59,6 +59,76 @@ const ENDS: u32 = 4;
 /// The throttle counts as let go below this.
 const AT_REST: f32 = 0.05;
 
+/// The longest a switch's release waits for the press to have lasted (s).
+const PRESSED: f32 = 0.15;
+
+/// How long a switch was held (s), said before its release: a link that is late brings both at
+/// once, and the bus's script saw a press of one step, which a switch that wants to be held
+/// misses. (A game that does not know this line passes over it. None: its name is too long.)
+pub fn held_for(name: &str, seconds: f32) -> Option<String> {
+    let ms = (seconds.clamp(0.0, PRESSED) * 1000.0).round();
+    let said = format!("@w{ms} {name}");
+    (ms > 0.0 && said.len() <= omsi_net::control::MAX_NAME).then_some(said)
+}
+
+fn was_held(said: &str) -> Option<(f32, &str)> {
+    let (ms, name) = said.strip_prefix("@w")?.split_once(' ')?;
+    let ms = ms.parse::<f32>().ok().filter(|ms| ms.is_finite())?;
+    Some(((ms / 1000.0).clamp(0.0, PRESSED), name))
+}
+
+/// The switches worked from afar on their way to the bus: each press at once, and its release
+/// once it has lasted as long as the driver held it.
+#[derive(Debug, Default)]
+struct Presses {
+    clock: f32,
+    /// What was pressed, and when.
+    since: Vec<(String, f32)>,
+    /// ... and when it may be let go.
+    until: Vec<(String, f32)>,
+}
+
+impl Presses {
+    /// Those of `events` that are due, in order; the rest stay. Nothing overtakes another of
+    /// its own switch, and the mouse has one hand.
+    fn due(&mut self, events: &mut Vec<Event>) -> Vec<Event> {
+        let hand = |name: &str| match name.strip_prefix('@')?.chars().next()? {
+            'm' | 'd' | 'n' | 'k' => Some(()),
+            _ => None,
+        };
+        let mut waiting: Vec<String> = Vec::new();
+        let (mut due, mut rest) = (Vec::new(), Vec::new());
+        for e in std::mem::take(events) {
+            let (held, name) = was_held(&e.name).map_or((None, &*e.name), |(s, n)| (Some(s), n));
+            let same = |other: &String| {
+                other.eq_ignore_ascii_case(name) || hand(other).is_some() && hand(name).is_some()
+            };
+            let until = (self.until.iter().find(|u| u.0 == name)).map_or(0.0, |u| u.1);
+            let early = !e.down && held.is_none() && until > self.clock + 1.0e-3;
+            if early || waiting.iter().any(same) {
+                waiting.push(name.to_string());
+                rest.push(e);
+                continue;
+            }
+            self.until.retain(|u| u.0 != name);
+            if let Some(held) = held {
+                if let Some(k) = self.since.iter().position(|s| s.0 == name) {
+                    let (name, since) = self.since.swap_remove(k);
+                    self.until.push((name, since + held));
+                }
+                continue;
+            }
+            self.since.retain(|s| s.0 != name);
+            if e.down {
+                self.since.push((name.to_string(), self.clock));
+            }
+            due.push(e);
+        }
+        *events = rest;
+        due
+    }
+}
+
 /// A line of the handshake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Word {
@@ -180,6 +250,7 @@ pub struct Lending {
     /// The switches the driver holds down.
     held: Vec<String>,
     events: Vec<Event>,
+    presses: Presses,
     ends: Ends,
 }
 
@@ -292,6 +363,7 @@ impl Lending {
         self.age += dt;
         self.silent += dt;
         self.said += dt;
+        self.presses.clock += dt;
         let again = self.said >= AGAIN;
         if again {
             self.said = 0.0;
@@ -365,7 +437,14 @@ impl Lending {
 
     /// The switches to work, in order.
     pub fn take_events(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.events)
+        if self.stage != Stage::Driving {
+            // (it is over: all is let go now)
+            self.presses = Presses::default();
+            let mut all = std::mem::take(&mut self.events);
+            all.retain(|e| was_held(&e.name).is_none());
+            return all;
+        }
+        self.presses.due(&mut self.events)
     }
 
     /// What our bus's state goes to the driver with (`LanSession::answer_driver`).

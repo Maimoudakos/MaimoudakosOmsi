@@ -301,34 +301,6 @@ fn a_request_from_outside_our_bus_is_turned_down() {
     })
 }
 
-#[test]
-fn the_camera_keys_leave_the_own_bus_alone_at_the_wheel_of_anothers() {
-    lent(|app, _| {
-        with_a_cab(app);
-        let keys = [
-            "view_interiorcam_plus",
-            "view_interiorcam_minus",
-            "view_reset_direction",
-            "view_reset_all_directions",
-        ];
-        let p = app.player.as_mut().unwrap();
-        p.cam_choice = (1, 2);
-        p.wheel.drive_other(0.0, 0.1);
-        app.view = "driver".into();
-        app.cam.look = (12.0, 3.0);
-        for name in keys {
-            assert!(wheel::is_seat_camera_action(name) && app.game_action(name));
-            assert_eq!(app.player.as_ref().unwrap().cam_choice, (1, 2), "{name}");
-            assert_eq!(app.cam.look, (12.0, 3.0), "{name}");
-        }
-        assert!(!wheel::is_seat_camera_action("view_set_driver"));
-        // back in the own bus they are its own
-        app.player.as_mut().unwrap().wheel.drive_own();
-        app.game_action("view_reset_all_directions");
-        assert_eq!(app.player.as_ref().unwrap().cam_choice, (0, 0));
-    })
-}
-
 /// The bus of player 2, which our player is in.
 fn aboard_theirs(app: &mut App) {
     let bus = crate::humans::BusId::Ai(crate::humans::remote_bus_id(DRIVER));
@@ -452,4 +424,199 @@ fn each_of_two_rides_ends_without_the_other() {
         assert!(app.session.on_foot.is_some());
         assert_eq!(tick(app).throttle, 0.0);
     });
+}
+
+/// Player 2's bus, 300 m from ours, with two cameras for its driver and one for its
+/// passengers, and ours with others.
+fn with_their_bus(app: &mut App) {
+    let camera = |x: f32, yaw: f32, fov: f32| omsi_vehicle::Camera {
+        pos: [x, 5.0, 2.0],
+        yaw,
+        fov,
+        ..Default::default()
+    };
+    let mut bus = crate::schedule::tests::script_test_vehicle("", "", "");
+    let def = &mut std::sync::Arc::make_mut(&mut bus.ty).def;
+    def.cameras_driver = vec![camera(-0.6, 0.0, 50.0), camera(0.0, -40.0, 40.0)];
+    def.cameras_pax = vec![camera(1.0, 90.0, 45.0)];
+    bus.position = THERE;
+    let pose = omsi_net::Pose {
+        id: DRIVER,
+        x: THERE.x,
+        y: THERE.y,
+        z: THERE.z,
+        ..Default::default()
+    };
+    let theirs = omsi_lan::game::RemoteVehicle::new(&mut app.net.remotes, bus, &pose);
+    app.net.remotes.remotes.insert(DRIVER, theirs);
+    app.camera = Some(omsi_render::Camera {
+        position: glam::DVec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+        fov_deg: 60.0,
+        near: 0.1,
+        far: 6000.0,
+    });
+}
+
+const THERE: glam::DVec3 = glam::DVec3::new(300.0, 0.0, 0.0);
+
+/// One frame's camera: the eyes of the walker, then the view chosen.
+fn seen(app: &mut App) -> omsi_render::Camera {
+    let id = crate::humans::BusId::Ai(crate::humans::remote_bus_id(DRIVER));
+    let f = app.session.on_foot.as_mut().unwrap();
+    f.bus_turn = Some((id, 0.0));
+    if f.cam == crate::on_foot::FootCam::First {
+        let bus = app.net.remotes.remotes[&DRIVER].vehicle();
+        let choice = app.player.as_ref().unwrap().wheel.camera().unwrap();
+        f.see_from_wheel(bus, choice, |fov| fov, app.camera.as_mut());
+    }
+    app.shot_afar(0.016);
+    *app.camera.as_ref().unwrap()
+}
+
+fn press(app: &mut App, code: winit::keyboard::KeyCode) {
+    let on_foot = app.foot_key(code, true, false, false, false);
+    let _ = on_foot || app.game_binding_key(None, code, true, false, false, false, false);
+}
+
+/// OMSI's own keys for the views.
+fn view_keys(app: &mut App) {
+    let keys = [
+        ("view_set_driver", 59),
+        ("view_set_passenger", 60),
+        ("view_set_outside", 61),
+        ("view_set_map", 62),
+        ("view_reset_all_directions", 57),
+        ("view_interiorcam_minus", 203),
+        ("view_interiorcam_plus", 205),
+    ];
+    let key = |(action, scan_code): (&str, i32)| omsi_content::KeyBinding {
+        action: action.into(),
+        scan_code,
+        modifier: 0,
+    };
+    app.input.game_keys = keys.map(key).to_vec();
+}
+
+#[test]
+fn every_view_key_shows_the_bus_driven_and_leaves_the_own_one_alone() {
+    use winit::keyboard::KeyCode::{F1, F2, F3, F4, Space};
+    lent(|app, n| {
+        with_a_cab(app);
+        with_their_bus(app);
+        view_keys(app);
+        driving_theirs(app, n);
+        let p = app.player.as_mut().unwrap();
+        (p.cam_choice, p.vehicle.position) = ((1, 2), glam::DVec3::ZERO);
+        app.cam.look = (12.0, 3.0);
+        let there = |c: &omsi_render::Camera| (c.position - THERE).length();
+        let seat = seen(app);
+        for round in 0..2 {
+            press(app, F3);
+            let outside = seen(app);
+            let far = there(&outside);
+            assert!((8.0..40.0).contains(&far), "{round}: outside, {far} m off");
+            assert!(app.outside_afar() && app.switch_afar().is_none());
+            press(app, F2);
+            let pax = seen(app);
+            assert!(there(&pax) < 8.0 && (pax.yaw - 90.0).abs() < 0.1, "{pax:?}");
+            press(app, F4);
+            assert_eq!(app.view, "free");
+            let map = seen(app);
+            assert!(there(&map) < 100.0, "the free camera begins at theirs");
+            press(app, F1);
+            assert_eq!(app.view, "foot");
+            let back = seen(app);
+            assert_eq!((back.position, back.yaw), (seat.position, seat.yaw));
+            let p = app.player.as_ref().unwrap();
+            assert_eq!(p.cam_choice, (1, 2));
+            assert_eq!(p.vehicle.position, glam::DVec3::ZERO);
+            assert!(p.wheel.away(), "and we still drive");
+        }
+        assert_eq!(app.cam.look, (12.0, 3.0));
+        // turned with the mouse, and ahead again
+        press(app, F3);
+        let (before, look) = (seen(app).yaw, app.session.on_foot.as_ref().unwrap().yaw);
+        app.look_by(30.0, 0.0);
+        let turned = (seen(app).yaw - before).rem_euclid(360.0);
+        assert!((turned - 30.0).abs() < 0.1, "{turned}");
+        assert_eq!(app.session.on_foot.as_ref().unwrap().yaw, look);
+        press(app, Space);
+        assert!((seen(app).yaw - before).abs() < 0.1);
+        // the ride over, the keys are the walker's
+        app.wheel_do("leave", DRIVER);
+        assert!(!app.outside_afar());
+        press(app, F3);
+        assert_eq!(app.view, "foot");
+    })
+}
+
+#[test]
+fn the_camera_steps_turn_the_drivers_eyes_in_the_bus_driven() {
+    use winit::keyboard::KeyCode::{ArrowLeft, ArrowRight, Space};
+    lent(|app, n| {
+        with_a_cab(app);
+        with_their_bus(app);
+        view_keys(app);
+        driving_theirs(app, n);
+        app.player.as_mut().unwrap().cam_choice = (2, 1);
+        seen(app);
+        let yaws = [ArrowRight, ArrowRight, ArrowLeft, Space].map(|code| {
+            press(app, code);
+            seen(app).yaw.rem_euclid(360.0).round()
+        });
+        assert_eq!(yaws, [320.0, 0.0, 320.0, 0.0]);
+        assert_eq!(app.player.as_ref().unwrap().cam_choice, (2, 1));
+    })
+}
+
+#[test]
+fn the_views_of_the_own_bus_are_as_they_were() {
+    lent(|app, _| {
+        with_a_cab(app);
+        app.wheel_do("back", DRIVER);
+        app.view = "driver".into();
+        for (action, view) in [
+            ("view_set_outside", "outside"),
+            ("view_set_passenger", "pax"),
+            ("view_toggle_viewpoint", "outside"),
+            ("view_toggle_interior", "driver"),
+            ("view_set_map", "free"),
+            ("view_set_driver", "driver"),
+        ] {
+            assert!(app.game_action(action));
+            assert_eq!(app.view, view, "{action}");
+            assert!(!app.outside_afar());
+        }
+    })
+}
+
+/// A flash tapped on a bus whose high beam is a plain toggle is a press and another one, the
+/// second a frame later: kept out as the owner's own, it left the high beam on.
+#[test]
+fn the_drivers_high_beam_flash_goes_out_again() {
+    lent(|app, n| {
+        let uid = app.player.as_ref().unwrap().uid;
+        let bus = crate::schedule::tests::script_test_vehicle(
+            "{trigger:kw_fernlicht_toggle}\n(L.L.beam) ! (S.L.beam)\n{end}\n",
+            "beam\nlights_fern\n",
+            "",
+        );
+        app.player = Some(crate::spawn::test_player(bus, vec![]));
+        app.player.as_mut().unwrap().uid = uid;
+        app.wheel_word(DRIVER, Word::Yes, n);
+        let name = crate::player::wheel::FLASH;
+        for seq in 1..4 {
+            let tap = [true, false].map(|down| Event {
+                down,
+                name: name.into(),
+            });
+            drive(app, n, seq, 0.0, if seq == 1 { tap.into() } else { vec![] });
+            app.tick_wheel(0.2);
+            tick(app);
+        }
+        assert_eq!(var(app, "beam"), Some(0.0));
+    })
 }

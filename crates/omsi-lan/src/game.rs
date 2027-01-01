@@ -426,6 +426,8 @@ pub struct LanInput<'a> {
     pub inside_of: Option<u32>,
     /// We drive this player's bus: our eyes are where their driver's are.
     pub at_wheel_of: Option<u32>,
+    /// ... and that is where the picture is taken from (not one of its other cameras).
+    pub eyes_at_wheel: bool,
     /// We are holding the radio key (session-wide voice).
     pub radio_keyed: bool,
     /// Our bus may collide with the other players' (`player_collisions`, not while paused).
@@ -456,6 +458,7 @@ pub use crate::gateway::{
 };
 mod driven;
 mod friends;
+mod made;
 mod session;
 use session::{adopt_at_runtime, date_of, runtime_weather_changed};
 pub use session::{
@@ -1271,44 +1274,16 @@ fn new_remote(
                 .to_string()
         }
     );
-    let animations = animation_sync::Animations::new(table.animations.clone());
     Some(RemoteVehicle {
-        vehicle,
-        name: pose.name.clone(),
-        table,
-        target: (DVec3::new(pose.x, pose.y, pose.z), pose.heading as f64),
         rear,
-        pose_seen: (DVec3::new(pose.x, pose.y, pose.z), Instant::now()),
-        doors: pose.doors.clone(),
-        suspension: pose.suspension.clone(),
-        values: pose.values.clone(),
-        odometer: 0.0,
-        horn: false,
         hof,
-        shown: (String::new(), String::new()),
         stand_in,
         fallback,
         read_failed,
         made_gen: omsi_cfg::content_generation(),
         made_known,
         made_reading,
-        last: pose.clone(),
-        made_as: (pose.bus.clone(), pose.paint.clone(), pose.content.clone()),
-        track: Default::default(),
-        vars: None,
-        local_schema: None,
-        remote_schema: None,
-        synced: Default::default(),
-        synced_strings: Default::default(),
-        cars: Default::default(),
-        car_synced: Default::default(),
-        car_synced_strings: Default::default(),
-        animations,
-        parts: Default::default(),
-        animation_time: None,
-        texture_subscription: None,
-        script_wait: (0, 0.0),
-        string_names: None,
+        ..RemoteVehicle::of(vehicle, table, pose)
     })
 }
 
@@ -1742,7 +1717,24 @@ fn sync_vars(
             rv.remote_schema = Some(schema);
         }
     }
-    for v in lan.take_vars() {
+    let (parts, vars) = (lan.take_parts(), lan.take_vars());
+    take_values(game, parts, vars);
+}
+
+/// The others' variables into the copies drawn here.
+fn take_values(
+    game: &mut LanGame,
+    parts: Vec<omsi_net::control::Parts>,
+    vars: Vec<omsi_net::vars::VarsIn>,
+) {
+    // (before the slower samples: of a link that stalled both come at once, and the newest of
+    // those left no room for the parts' way there)
+    for p in parts {
+        if let Some(rv) = game.remotes.get_mut(&p.from) {
+            rv.take_parts(p);
+        }
+    }
+    for v in vars {
         let Some(rv) = game.remotes.get_mut(&v.id) else {
             continue;
         };
@@ -1778,11 +1770,6 @@ fn sync_vars(
         };
         rv.synced_strings
             .extend(mapped_remote_strings(t, v.strings, ns, &pictures));
-    }
-    for p in lan.take_parts() {
-        if let Some(rv) = game.remotes.get_mut(&p.from) {
-            rv.take_parts(p);
-        }
     }
 }
 
@@ -2274,4 +2261,4 @@ mod tag;
 pub use tag::tag_text;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

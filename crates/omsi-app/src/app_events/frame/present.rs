@@ -713,7 +713,6 @@ impl App {
         let vr_active = false;
         // (at the wheel of another player's bus it is that one's mirrors that are looked into)
         let driven = self.net.wheel.borrowing.owner();
-        let driven = driven.filter(|id| self.net.inside_remote == Some(*id));
         let bus = match driven.and_then(|id| Some((id, self.net.remotes.remotes.get(&id)?))) {
             Some((id, b)) => Some(MirrorBus::driven(b.vehicle(), id)),
             None => self.player.as_ref().map(MirrorBus::own),

@@ -1116,6 +1116,7 @@ impl App {
                 self.touch_note(&note);
             }
             Btn::Camera if self.view == "free" => self.leave_free_camera(),
+            Btn::Camera if self.camera_afar("view_toggle_viewpoint") => {}
             Btn::Camera => {
                 // driver → outside → passenger → driver (on foot: back to the bus)
                 self.view = match self.view.as_str() {

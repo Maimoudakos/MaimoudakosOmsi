@@ -587,7 +587,7 @@ impl App {
 
     /// `on_key` for the [game] keys of keyboard.cfg; true when the key was used up.
     #[allow(clippy::too_many_arguments)]
-    fn game_binding_key(
+    pub(crate) fn game_binding_key(
         &mut self,
         event_loop: Option<&ActiveEventLoop>,
         code: KeyCode,
@@ -651,7 +651,6 @@ impl App {
                         | KeyCode::ArrowDown
                 );
             if let Some(scan) = keys::dik_code(code).filter(|_| !ours && !flying && !mirror_aim) {
-                let other = self.player.as_ref().is_some_and(|p| p.wheel.away());
                 // (a Shift, Ctrl or Alt key is also OMSI's "both sides" code: the stock file has
                 // the quick menu on "Alt (both)"; a tap of one opens it, see `alt_tap`, #2392)
                 // (every [game] action the key has, as all of a bus key's do: two on one key
@@ -663,10 +662,6 @@ impl App {
                             && !(keys::both_code(code).is_some()
                                 && b.action.eq_ignore_ascii_case("open_menue"))
                             && !(plain_arrow && b.action.starts_with("view_interiorcam_"))
-                            // (the views are our own bus's, but for the driver's cameras)
-                            && !(other
-                                && b.action.starts_with("view_")
-                                && !omsi_lan::shared_wheel::is_seat_camera_action(&b.action))
                     }));
                 // (a key bound in [game] and in [vehicles] does both, as in Omsi.exe: the
                 // parking brake put on Space, the stock view_reset_all_directions key,
@@ -963,12 +958,12 @@ impl App {
             // something else, or a view key moved elsewhere, leaves them alone, #701)
             match code {
                 _ if bound!("view_driver") && self.input.key_left_free(code, "view_set_driver") => {
-                    self.view = "driver".into()
+                    self.game_action("view_set_driver");
                 }
                 _ if bound!("view_passenger")
                     && self.input.key_left_free(code, "view_set_passenger") =>
                 {
-                    self.view = "pax".into()
+                    self.game_action("view_set_passenger");
                 }
                 _ if bound!("view_outside")
                     && self.input.key_left_free(code, "view_set_outside") =>
@@ -978,6 +973,7 @@ impl App {
                 _ if bound!("view_cinematic") && free!() => drop(self.game_action("view_cinema")),
                 _ if bound!("view_free") && self.input.key_left_free(code, "view_set_map") => {
                     // the free camera starts where the current view is looking
+                    self.camera_afar("view_free");
                     self.view = "free".into();
                     self.cam.ego = false;
                 }
@@ -1777,37 +1773,6 @@ pub(crate) fn release_inactive_modifiers(
 mod key_tests {
     use super::*;
     use winit::keyboard::ModifiersState as M;
-
-    #[test]
-    fn at_the_wheel_of_anothers_bus_the_camera_keys_work_and_the_other_views_do_not() {
-        use clap::Parser;
-        let args = crate::Args::parse_from(["openomsi", "--drive-keys", "omsi"]);
-        let mut app = crate::assemble_app(args, Default::default());
-        let key = |action: &str, scan_code| omsi_content::KeyBinding {
-            action: action.into(),
-            scan_code,
-            modifier: 0,
-        };
-        app.input.game_keys = vec![
-            key("view_reset_all_directions", 57),
-            key("view_interiorcam_minus", 203),
-            key("view_interiorcam_plus", 205),
-            key("view_set_outside", 60),
-        ];
-        let bus = crate::schedule::tests::script_test_vehicle("", "", "");
-        let mut p = crate::spawn::test_player(bus, vec![]);
-        p.cam_choice = (1, 0);
-        p.wheel.drive_other(0.0, 0.1);
-        app.player = Some(p);
-        app.view = "foot".into();
-        let mut press = |code| app.game_binding_key(None, code, true, false, false, false, false);
-        for code in [KeyCode::Space, KeyCode::ArrowLeft, KeyCode::ArrowRight] {
-            assert!(press(code), "{code:?}");
-        }
-        assert!(!press(KeyCode::F2));
-        assert_eq!(app.view, "foot");
-        assert_eq!(app.player.as_ref().unwrap().cam_choice, (1, 0));
-    }
 
     #[test]
     fn screenshot_modifier_release_without_focus_loss_restores_wasd() {

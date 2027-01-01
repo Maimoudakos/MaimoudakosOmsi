@@ -17,7 +17,7 @@ pub(super) struct Link {
     pub fps: f64,
 }
 
-const STALL: f64 = 0.15;
+pub(super) const STALL: f64 = 0.15;
 
 /// What was drawn: how far in the past on average (s), a frame's worst step beside the bus's
 /// own (m, degrees of heading), the farthest off its path (m), its pace along it (1: as driven).
@@ -193,7 +193,7 @@ pub(super) fn drive(link: Link, min_delay: f64) -> Drawn {
 }
 
 /// The links measured: their name, then `Link`'s way without the frames.
-const LINKS: [(&str, [f64; 4]); 6] = [
+pub(super) const LINKS: [(&str, [f64; 4]); 6] = [
     ("clean", [0.02, 0.002, 0.0, 0.0]),
     ("internet", [0.04, 0.010, 0.002, 0.0]),
     ("wifi", [0.03, 0.030, 0.01, 0.0]),
@@ -202,7 +202,7 @@ const LINKS: [(&str, [f64; 4]); 6] = [
     ("bad", [0.08, 0.150, 0.08, 0.02]),
 ];
 /// Their frames a second and ours.
-const FRAMES: [[f64; 2]; 4] = [[60.0, 144.0], [60.0, 60.0], [45.0, 60.0], [30.0, 30.0]];
+pub(super) const FRAMES: [[f64; 2]; 4] = [[60.0, 144.0], [60.0, 60.0], [45.0, 60.0], [30.0, 30.0]];
 
 fn over(way: [f64; 4], frames: [f64; 2]) -> Drawn {
     let [takes, late, lost, stalls] = way;

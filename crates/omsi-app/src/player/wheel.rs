@@ -32,30 +32,6 @@ impl Player {
         (self.wheel.driven()).unwrap_or((own.controls.steering, own.velocity_kmh()))
     }
 
-    /// A driver's camera key at the wheel of another player's bus `v`: the camera there and the
-    /// walker's eyes `f`, and nothing of this bus. The text to show, if any.
-    pub(crate) fn turn_camera_afar(
-        &mut self,
-        f: &mut crate::on_foot::OnFoot,
-        v: &omsi_sim::VehicleInstance,
-        name: &str,
-    ) -> Option<String> {
-        let mut text = None;
-        match name {
-            "view_reset_direction" => {}
-            "view_reset_all_directions" => self.wheel.first_camera(),
-            _ => {
-                let count = seat_cameras(v);
-                let back = name == "view_interiorcam_minus";
-                let k = self.wheel.next_camera(back, count)?;
-                text = Some(format!("Driver camera {} of {count}", k + 1));
-            }
-        }
-        let (_, c) = seat_camera(v, self.wheel.camera()?)?;
-        f.look_ahead(c.yaw, c.pitch);
-        text
-    }
-
     /// What this bus's driver or the bus itself does to it, wherever its own player is: the
     /// pedals of one at the wheel of another's bus are that bus's, and stay as they are.
     pub(crate) fn for_this_bus(&mut self, work: impl FnOnce(&mut Self)) {

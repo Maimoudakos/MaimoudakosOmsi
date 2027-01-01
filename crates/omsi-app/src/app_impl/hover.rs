@@ -146,8 +146,10 @@ impl App {
             p.occlude_controls = outside;
             p.drawn_outside = !self.cam.in_cab;
         }
+        // (in another player's bus its switches are the driver's, wherever our own stands)
+        let afar = self.switch_afar().map(|(_, ev)| (Some((ev, true)), true));
         let found = match (
-            self.player.as_ref(),
+            self.player.as_ref().filter(|p| !p.wheel.away()),
             self.camera.as_ref(),
             self.gfx.surface.as_ref(),
         ) {
@@ -162,10 +164,7 @@ impl App {
                     self.cockpit_cursor_ray(cam, (s.config.width, s.config.height));
                 p.hovered_part(o, d, spread)
             }
-            // (in another player's bus: its switches are the driver's)
-            _ => self
-                .switch_afar()
-                .map_or((None, false), |(_, ev)| (Some((ev, true)), true)),
+            _ => afar.unwrap_or((None, false)),
         };
         let (found, hand) = found;
         let (found, hand) = if let (Some(found), true) = (found.as_ref(), hand) {

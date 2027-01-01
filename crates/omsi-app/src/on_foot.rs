@@ -245,6 +245,11 @@ impl OnFoot {
         }
     }
 
+    pub(crate) fn look(&mut self, dx: f32, dy: f32) {
+        self.yaw = (self.yaw + dx).rem_euclid(360.0);
+        self.pitch = (self.pitch - dy).clamp(-80.0, 80.0);
+    }
+
     /// Look this way in the bus one is in (yaw from straight ahead).
     pub(crate) fn look_ahead(&mut self, yaw: f32, pitch: f32) {
         if let Some((_, heading)) = self.bus_turn {
@@ -1275,6 +1280,12 @@ impl App {
             {
                 false
             }
+            // (at the wheel of another player's bus the views are that bus's)
+            KeyCode::F1 | KeyCode::F2 | KeyCode::F3 | KeyCode::F4
+                if self.player.as_ref().is_some_and(|p| p.wheel.away()) =>
+            {
+                false
+            }
             KeyCode::F1 => {
                 if pressed && !repeat {
                     if let Some(f) = self.session.on_foot.as_mut() {
@@ -1376,8 +1387,7 @@ impl App {
     /// Turn the walker's view (right mouse button, arrows).
     pub(crate) fn foot_look(&mut self, dx: f32, dy: f32) {
         if let Some(f) = self.session.on_foot.as_mut() {
-            f.yaw = (f.yaw + dx).rem_euclid(360.0);
-            f.pitch = (f.pitch - dy).clamp(-80.0, 80.0);
+            f.look(dx, dy);
         }
     }
 
