@@ -284,6 +284,8 @@ A server can suggest plugins of the openOMSI plugin catalog. When you select it 
 - On a dedicated server that passes mods on, you get the bus itself for the session, when you, its player and its author allow it and an admin approved it ([Sharing and paid content](#sharing-and-paid-content)). Otherwise buses stay with their players.
 - A dedicated server can still offer the buses of its own list ([Buses from the server](#buses-from-the-server)).
 
+To drive another player's bus, see [Driving another player's bus](LET_CONTROL.md).
+
 ### Collisions between players
 
 Players' buses pass through each other unless both players turn on *Settings → Interface →

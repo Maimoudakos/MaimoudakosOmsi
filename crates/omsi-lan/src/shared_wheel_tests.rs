@@ -433,23 +433,6 @@ fn nothing_the_owner_presses_works_a_bus_another_drives() {
 }
 
 #[test]
-fn the_cameras_there_go_round_and_begin_at_the_standard_one() {
-    let mut w = Wheel::default();
-    assert_eq!((w.camera(), w.next_camera(false, 3)), (None, None));
-    w.drive_other(0.0, 0.1);
-    assert_eq!(w.camera(), Some(0));
-    let round = [false, false, false, true, true].map(|back| w.next_camera(back, 3));
-    assert_eq!(round, [1, 2, 0, 2, 1].map(Some));
-    w.first_camera();
-    assert_eq!(w.camera(), Some(0));
-    assert_eq!(w.next_camera(true, 1), None, "there is no other");
-    w.next_camera(true, 3);
-    w.drive_own();
-    w.drive_other(0.0, 0.1);
-    assert_eq!(w.camera(), Some(0));
-}
-
-#[test]
 fn the_two_buses_of_a_player_have_their_own_drivers() {
     let mut w = Wheel::default();
     w.drive_other(20.0, 0.1);
@@ -500,4 +483,20 @@ fn the_two_buses_of_a_player_have_their_own_drivers() {
     w.set_afar(Some(theirs));
     w.drive_own();
     assert_eq!(w.pedals(0.016, mine), (0.3, 0.0));
+}
+
+#[test]
+fn how_long_a_switch_was_held_is_said_with_its_release() {
+    let mut w = away();
+    w.sent("bell", true);
+    sent(&mut w);
+    for _ in 0..3 {
+        w.pedals(0.02, Axes::default());
+    }
+    w.sent("Bell", false);
+    let said = [("@w60 Bell", false), ("Bell", false)].map(|(n, d)| (n.to_string(), d));
+    assert_eq!(sent(&mut w), said);
+    // (one tapped has no length)
+    w.sent_tap("bell");
+    assert_eq!(sent(&mut w).len(), 2);
 }

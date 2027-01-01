@@ -289,7 +289,9 @@ impl App {
             "quicksave" => self.quick_save(),
             "view_set_ego" => {
                 // on foot from where the camera is (beside the bus in the driver's view)
-                if let (Some(cam), Some(p)) = (self.camera.as_mut(), self.player.as_ref()) {
+                // (the bus driven, which may be another player's)
+                let bus = self.net.driven(self.player.as_ref());
+                if let (Some(cam), Some(p)) = (self.camera.as_mut(), bus) {
                     if self.view != "free" {
                         let h = (p.vehicle.heading as f32 - 90.0).to_radians();
                         cam.position = p.vehicle.position
@@ -337,7 +339,8 @@ impl App {
                 // OMSI's map view (F4) is a camera flown over the map; the city map of the
                 // navigator stays on Shift+M
                 if self.view != "free" {
-                    if let (Some(cam), Some(p)) = (self.camera.as_mut(), self.player.as_ref()) {
+                    let bus = self.net.driven(self.player.as_ref());
+                    if let (Some(cam), Some(p)) = (self.camera.as_mut(), bus) {
                         let h = (p.vehicle.heading as f32).to_radians();
                         cam.position = p.vehicle.position
                             + glam::DVec3::new(

@@ -273,7 +273,7 @@ pub(crate) fn apply_lan(
                     dt.max(1.0 / 120.0),
                     guest.is_some() || rv.last.walker.is_none(),
                     // (from their seat only the mirrors show them)
-                    inside && frame.at_wheel_of == Some(*id),
+                    inside && frame.eyes_at_wheel && frame.at_wheel_of == Some(*id),
                 );
             }
         }

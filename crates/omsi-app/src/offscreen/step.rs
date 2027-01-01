@@ -911,6 +911,7 @@ impl Offscreen<'_> {
                 walker: None,
                 inside_of: None,
                 at_wheel_of: None,
+                eyes_at_wheel: false,
                 radio_keyed: false,
                 collisions: settings.player_collisions,
                 waving: false,

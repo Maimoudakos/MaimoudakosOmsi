@@ -1298,8 +1298,10 @@ impl Player {
         if let Some(steers) = self.wheel.steers() {
             (self.axes.speed_kmh, self.axes.lock_curvature) = steers;
         }
-        self.axes.update(dt);
         let a = self.analog;
+        // (one answer for the controls and the cab's animation)
+        let analog_steering = self.axes.update_with(dt, a.steering);
+        let steering = analog_steering.unwrap_or(self.axes.steering);
         // a throttle pedal takes off a brake the keys hold (`pedal_hold`), as the throttle
         // key does: a brake tapped on the keys or a wheel's button stayed on under the
         // pedal and the bus was driven against its brakes (#377)
@@ -1316,8 +1318,7 @@ impl Player {
             throttle,
             brake,
             clutch: a.clutch.unwrap_or(self.axes.clutch).max(self.axes.clutch),
-            steering: (a.steering.filter(|s| analog_steers(*s, self.axes.steering)))
-                .unwrap_or(self.axes.steering),
+            steering,
         };
         let shared = self.wheel.away() || self.wheel.afar.is_some();
         let (throttle, brake) = self.wheel.pedals(dt, own);
@@ -1335,11 +1336,6 @@ impl Player {
             throttle,
             brake,
         );
-        if a.steering.is_some_and(|s| s.abs() > 0.02) {
-            self.axes.steering = 0.0;
-        }
-        // Use the same input arbitration for the controls and the cab animation.
-        let analog_steering = a.steering.filter(|s| analog_steers(*s, self.axes.steering));
         let mut wheel = if allow_physical_wheel && !shared {
             analog_steering.and(a.physical_wheel)
         } else {
@@ -1349,8 +1345,7 @@ impl Player {
             throttle,
             brake,
             clutch: a.clutch.unwrap_or(self.axes.clutch).max(self.axes.clutch),
-            // (a wheel at rest does not hold against the keys)
-            steering: analog_steering.unwrap_or(self.axes.steering),
+            steering,
         };
         (controls.clutch, controls.steering) = if self.wheel.left_alone() {
             // (as it stands: its wheel where it was, its engine not stalled in gear)
@@ -1566,7 +1561,7 @@ impl Player {
 /// back to it.
 pub(crate) fn keep_wheel(p: Option<&mut Player>) {
     if let Some(p) = p {
-        p.axes.steering = p.vehicle.physics.controls.steering;
+        p.axes.steering = p.wheel_now().0;
         p.axes.centering = false;
     }
 }
@@ -1887,7 +1882,3 @@ mod momentary_trigger_tests;
 
 #[cfg(test)]
 mod engine_key_tests;
-
-fn analog_steers(analog: f32, keyboard: f32) -> bool {
-    analog.abs() > 0.02 || keyboard == 0.0
-}

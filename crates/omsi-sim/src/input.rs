@@ -98,9 +98,50 @@ pub struct KeyboardAxes {
     /// The steering is on its way back to the middle (Omsi.exe +0x5d6): set by the
     /// `steering_neutral` key, cleared by a steering key.
     pub centering: bool,
+    /// A controller beside the keys: where it rests while they have the wheel, and where it
+    /// had the wheel last (see `update_with`).
+    rest: Option<f32>,
+    had: Option<f32>,
 }
 
+/// A controller within this of the middle lets the keys have the wheel ...
+const REST: f32 = 0.02;
+/// ... until it has moved this far from where it rested.
+const MOVED: f32 = 0.04;
+
 impl KeyboardAxes {
+    /// Do the keys turn the wheel, or is it on its way back from where they had it?
+    pub fn turning(&self) -> bool {
+        self.left_key || self.right_key || self.neutral_key || self.steering != 0.0
+    }
+
+    /// `update`, with a controller's steering at `device` beside the keys. Some: the controller
+    /// has the wheel, there; else it is where the keys have it (`steering`).
+    ///
+    /// One hands it to the other once and where it is. Asked anew each step by where the
+    /// controller stood, one resting at the edge of its middle had the wheel in one step and
+    /// the keys in the next: for as long as a key was held, it went to and fro between the two.
+    pub fn update_with(&mut self, dt: f32, device: Option<f32>) -> Option<f32> {
+        let turning = self.turning();
+        let rest = self.rest.filter(|_| turning);
+        let stands = device;
+        let device = device.filter(|x| match rest {
+            Some(rest) => (x - rest).abs() > MOVED,
+            None => !turning || x.abs() > REST,
+        });
+        if device.is_none() {
+            self.rest = rest.or(stands);
+            if let Some(had) = self.had.take().filter(|_| self.steering == 0.0) {
+                self.steering = had;
+            }
+        }
+        self.update(dt);
+        if device.is_some() {
+            (self.rest, self.had, self.steering) = (None, device, 0.0);
+        }
+        device
+    }
+
     pub fn set(&mut self, action: EngineAction, pressed: bool) {
         match action {
             EngineAction::Throttle => self.throttle_key = pressed,
@@ -349,6 +390,55 @@ mod tests {
             axes.set(a, false);
             assert!(!axes.held(a), "{name}");
         }
+    }
+
+    /// How often the wheel turns back on its way while the right key is held for a second and
+    /// then let go, and its longest step, beside a controller standing at `device`.
+    fn beside(device: impl Fn(u32) -> f32) -> (u32, f32) {
+        let mut a = KeyboardAxes {
+            speed_kmh: 30.0,
+            ..Default::default()
+        };
+        let (mut last, mut back, mut longest) = (device(0), 0, 0.0f32);
+        for k in 0..120 {
+            a.right_key = k < 60;
+            let at = a
+                .update_with(1.0 / 60.0, Some(device(k)))
+                .unwrap_or(a.steering);
+            back += u32::from(k > 0 && k < 60 && at < last - 1.0e-6);
+            longest = longest.max((at - last).abs());
+            last = at;
+        }
+        (back, longest)
+    }
+
+    /// A controller that trembles at the edge of its middle beside the steering keys.
+    #[test]
+    fn the_wheel_does_not_go_to_and_fro_between_the_keys_and_a_resting_controller() {
+        for rest in [0.0f32, 0.0195, -0.0195] {
+            let (back, longest) = beside(|k| rest + 0.002 * (k as f32 * 2.1).sin());
+            assert_eq!(back, 0, "about {rest}");
+            assert!(longest < 0.03, "about {rest}: {longest}");
+        }
+    }
+
+    #[test]
+    fn a_controller_that_is_moved_takes_the_wheel_and_the_keys_go_on_from_there() {
+        let mut a = KeyboardAxes::default();
+        assert_eq!(a.update_with(0.01, Some(0.0)), Some(0.0));
+        a.left_key = true;
+        assert_eq!(a.update_with(0.01, Some(0.01)), None);
+        assert!(a.steering < 0.0);
+        assert_eq!(a.update_with(0.01, Some(0.3)), Some(0.3));
+        assert_eq!(a.update_with(0.01, Some(0.25)), Some(0.25));
+        // (the stick let go of: the key held turns the wheel from where it is)
+        assert_eq!(a.update_with(0.01, None), None);
+        assert!((0.23..0.25).contains(&a.steering), "{}", a.steering);
+        // set by something else meanwhile, it is there
+        a.update_with(0.01, Some(0.3));
+        (a.left_key, a.steering) = (false, 0.5);
+        a.update_with(0.01, None);
+        assert!(a.steering > 0.48, "{}", a.steering);
     }
 
     /// The keyboard's pedal speed: half of OMSI's takes the throttle to its 0.85 in 0.85 s

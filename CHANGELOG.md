@@ -9,15 +9,16 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 ### New and improved
 
 - **Let another player drive your bus**: with a player in your bus, pick "Let them drive my bus" on their page of
-  the player list. Their pedals, wheel and keys then work your bus, while your game goes on running it and
-  their own bus stands braked. They see from the driver's seat, with its mirrors, and work the switches of the
-  dashboard with the mouse. The driver's seat, the pedals and the switches are theirs meanwhile: you stand
-  beside the seat, and are back in it once the same page has taken the wheel back, which works at once; if
-  their connection fails, the bus brakes by itself. A player in your bus can also ask for its wheel ("Ask to
-  drive their bus" on your page of their list), and you let them or not. The speed, the information bar and the
-  navigator show the bus you drive, and the driver's camera keys work in it. Two players can
-  drive each other's buses at the same time, and each of the two rides ends by itself. Everybody involved needs this
-  version, the host too.
+  the player list. Their pedals, wheel and keys then work your bus, while your game goes on running it and their
+  own bus stands braked. They see from the driver's seat, with its mirrors, and work the switches of the
+  dashboard with the mouse. The driver's seat, the pedals and the switches are theirs meanwhile: you stand beside
+  the seat, and are back in it once the same page has taken the wheel back, which works at once; if their
+  connection fails, the bus brakes by itself. A player in your bus can also ask for its wheel ("Ask to drive
+  their bus" on your page of their list), and you let them or not. The speed, the information bar and the
+  navigator show the bus you drive, and all its views work: the seat, the passenger cameras, from outside, the
+  free and the cinematic camera. Two players can drive each other's buses at the same time, and each of the two
+  rides ends by itself. Everybody involved needs this version, the host too. [What works in which
+  bus](docs/LET_CONTROL.md).
 - **Passengers ask the driver** (off by default): now and then somebody getting on asks whether the bus stops
   where they are going, when it gets there or whether it is the right way. Answer with a click or a key; a
   wrong answer annoys them or leaves them behind.
@@ -1011,6 +1012,8 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 - **The broken glass on the road stays in sight as you zoom out** in the outside view: the road covered it.
 - **Other players' buses go evenly, also from the seat of one you drive**: they were told of under the time of
   the frame and not of the simulation step that moved them, and drawn by a clock that the frames shook.
+- **The steering no longer shakes with a controller plugged in and a key held**: a stick or wheel that rests a
+  little beside its middle took the steering from the keys and lost it again, many times a second.
 - **AI cars no longer jump back and forth for the guests of a multiplayer game**: the host told where a car was
   at its last simulation step under the time of the frame. It now tells where the car is at that time.
 - **Bicycles have their rider in a multiplayer game**: the guests saw them roll by with nobody on them, and the

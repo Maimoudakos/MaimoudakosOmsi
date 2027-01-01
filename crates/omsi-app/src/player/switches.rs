@@ -32,6 +32,9 @@ impl Player {
         self.pending_trigger_frames.clear();
         // (they are this bus's, whichever its player drives by now)
         let lent = self.wheel.aside(None);
+        // (and what its driver from afar pressed: kept out, a flash's second press left the
+        // high beam on)
+        let was = self.wheel.let_in(true);
         for release in std::mem::take(&mut self.queued_trigger_releases) {
             match release {
                 QueuedTriggerRelease::Action(name) => {
@@ -46,6 +49,7 @@ impl Player {
                 QueuedTriggerRelease::HighBeamFlash => self.high_beam_flash(false),
             };
         }
+        self.wheel.let_in(was);
         self.wheel.aside(lent);
     }
 

@@ -27,6 +27,7 @@ impl App {
         }
         let value = match self.view.as_str() {
             "outside" => self.cam.orbit_dist(self.player.as_ref()),
+            _ if self.outside_afar() => self.orbit_driven(),
             "driver" | "pax" => *self.cam.view_zoom.get(&self.view).unwrap_or(&1.0),
             _ => return false,
         };
@@ -41,7 +42,10 @@ impl App {
     pub(crate) fn mouse_steers_in_view(&self) -> bool {
         self.player.is_some()
             && (matches!(self.view.as_str(), "driver" | "outside" | "pax")
-                || (self.view == "free" && !self.cam.ego))
+                || (self.view == "free" && !self.cam.ego)
+                // (every view of another player's bus that we drive)
+                || (self.view == "foot"
+                    && self.player.as_ref().is_some_and(|p| p.wheel.away())))
     }
 
     /// Looking round with the mouse goes by the cursor's way in the window (a view of the
@@ -404,7 +408,7 @@ impl App {
             // pixels; in the bus the field of view at the press plus the way up over 500
             // pixels times the camera's own, which is also its widest (+0x31c, 0x7edde4):
             // moving up widens the view as it backs the outside camera away)
-            if self.view == "outside" {
+            if self.view == "outside" || self.outside_afar() {
                 let k = (1.0 + (y0 - y) / 500.0).max(0.05);
                 self.cam.orbit = Some((v0 * k).clamp(ORBIT_MIN, ORBIT_MAX));
             } else if self.settings.precision_zoom {

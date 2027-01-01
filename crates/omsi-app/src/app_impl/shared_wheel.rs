@@ -234,37 +234,125 @@ impl App {
         true
     }
 
-    /// The driver's camera keys at the wheel of another player's bus: its cameras, and none of
-    /// our own bus's. False: another action, or we drive none.
+    /// A camera action at the wheel of another player's bus: that bus's views, and none of our
+    /// own's. False: another action, or we drive none.
     pub(crate) fn camera_afar(&mut self, name: &str) -> bool {
-        if self.keeps_to_foot_view(name) {
-            return true;
-        }
-        let away = self.player.as_mut().filter(|p| p.wheel.away());
-        let Some(p) = away.filter(|_| wheel::is_seat_camera_action(name)) else {
-            return false;
-        };
         let driven = self.net.wheel.borrowing.owner();
         let bus = driven.and_then(|id| self.net.remotes.remotes.get(&id));
-        let foot = self.session.on_foot.as_mut();
-        // (the free camera is not in the bus)
-        let foot = foot.filter(|f| f.cam == crate::on_foot::FootCam::First);
-        let (Some(bus), Some(f)) = (bus.map(|b| b.vehicle()), foot) else {
-            return true;
+        let (Some(bus), Some(p), Some(f)) = (
+            bus.map(|b| b.vehicle()),
+            self.player.as_mut().filter(|p| p.wheel.away()),
+            self.session.on_foot.as_mut(),
+        ) else {
+            return self.keeps_to_foot_view(name);
         };
-        if !matches!(name, "view_interiorcam_minus" | "view_interiorcam_plus") {
-            self.cam.view_zoom.remove("foot");
+        use crate::on_foot::FootCam;
+        let was = p.wheel.shot();
+        let view = p.wheel.view(bus, name, f.cam == FootCam::Free);
+        let text = match &view {
+            wheel::View::Other => return false,
+            wheel::View::Free => {
+                // (from here on as from the own bus)
+                f.cam = FootCam::Free;
+                return false;
+            }
+            wheel::View::Shown(text) | wheel::View::Ahead(text) => text.clone(),
+        };
+        if std::mem::replace(&mut f.cam, FootCam::First) == FootCam::Free {
+            f.eye = None;
         }
-        if let Some(text) = p.turn_camera_afar(f, bus, name) {
+        self.view = "foot".into();
+        if was != p.wheel.shot() || name.starts_with("view_reset") {
+            self.cam.view_zoom.remove("foot");
+            p.arm.reset();
+        }
+        if let wheel::View::Ahead(_) = view {
+            let camera = p.wheel.camera().and_then(|k| wheel::seat_camera(bus, k));
+            if let Some((_, c)) = camera {
+                f.look_ahead(c.yaw, c.pitch);
+            }
+        }
+        if name == "view_reset_all_directions" {
+            self.cam.orbit = None;
+        }
+        if name == "view_set_schedule" {
+            self.menus.timetable = !self.menus.timetable;
+        }
+        if let Some(text) = text {
             self.service_msg = Some((omsi_ui::i18n::tr_fill(&text, &[]), 2.0));
         }
         true
+    }
+
+    /// The bus we drive is another player's, and seen from outside.
+    pub(crate) fn outside_afar(&self) -> bool {
+        let seen = self.player.as_ref().is_some_and(|p| p.wheel.outside());
+        seen && self.view == "foot"
+    }
+
+    /// How far the outside camera stands from the bus driven.
+    pub(crate) fn orbit_driven(&self) -> f32 {
+        let bus = self.net.driven(self.player.as_ref());
+        let reach = bus.map_or(0.0, |d| d.vehicle.orbit_reach() as f32);
+        (self.cam.orbit).unwrap_or_else(|| omsi_scene::camera_util::orbit_default(reach))
+    }
+
+    /// The camera at a view of that bus but out of its driver's eyes, once the frame has the
+    /// bus where it is drawn: the own bus's cameras, asked for that one.
+    pub(crate) fn shot_afar(&mut self, dt: f32) {
+        let driven = self.net.wheel.borrowing.owner();
+        let bus = driven.and_then(|id| self.net.remotes.remotes.get_mut(&id));
+        let (Some(bus), Some(p), Some(cam), "foot") =
+            (bus, self.player.as_mut(), self.camera.as_mut(), &*self.view)
+        else {
+            return;
+        };
+        let (shot, turned) = (p.wheel.shot(), p.wheel.turned());
+        if shot != Some(wheel::Shot::Cinema) {
+            self.cam.cinema = None;
+        }
+        let (view, seat) = match shot {
+            Some(wheel::Shot::Passenger(k)) => ("pax", k),
+            Some(wheel::Shot::Outside | wheel::Shot::Cinema) => ("outside", 0),
+            _ => return,
+        };
+        // (its cameras are those of its own files: the views set up here are our bus's)
+        std::mem::swap(&mut p.vehicle, bus.vehicle_mut());
+        let choice = std::mem::replace(&mut p.cam_choice, (0, seat));
+        let views = std::mem::take(&mut p.own_views);
+        let base = omsi_render::Camera {
+            fov_deg: 60.0,
+            ..*cam
+        };
+        let dist = self.cam.orbit_dist(Some(p));
+        *cam = p.camera_look(view, &base, turned, dist);
+        let zoom = crate::app_impl::with_zoom_hold(
+            self.cam.view_zoom.get("foot").copied(),
+            self.cam.zoom_hold.factor,
+        );
+        cam.fov_deg = crate::app_impl::drawn_fov(cam.fov_deg, None, self.settings.fov, zoom);
+        if let (Some(w), "outside") = (self.world.as_ref(), view) {
+            *cam = if shot == Some(wheel::Shot::Cinema) {
+                let director = self
+                    .cam
+                    .cinema
+                    .get_or_insert_with(crate::cinematic::Director::new);
+                director.frame(dt, p, w)
+            } else {
+                p.camera_clipped(*cam, w, dist, dt, self.settings.camera_collision)
+            };
+        }
+        std::mem::swap(&mut p.vehicle, bus.vehicle_mut());
+        (p.cam_choice, p.own_views) = (choice, views);
     }
 
     /// The switch of the bus we drive under the cursor: its part and its event.
     pub(crate) fn switch_afar(&self) -> Option<(Option<usize>, String)> {
         let id = self.net.wheel.borrowing.owner()?;
         let bus = self.net.remotes.remotes.get(&id)?;
+        if self.view != "foot" || self.outside_afar() {
+            return None;
+        }
         let (o, d, spread) = self.cursor_ray_now()?;
         crate::player::switch_from_cab(bus.vehicle(), o, d, spread)
     }

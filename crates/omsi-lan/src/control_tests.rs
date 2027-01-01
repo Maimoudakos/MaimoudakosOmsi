@@ -237,3 +237,103 @@ fn two_lendings_of_one_number_the_two_ways_end_apart() {
     drv.end();
     assert_eq!(said(drv.step(1.0, Axes::default()).0), ["drive leave 9"]);
 }
+
+/// What the owner's game works, and in which step, when all of it comes at once.
+fn worked_at(own: &mut Lending, said: &[(&str, bool)], seq: u32) -> Vec<(u32, String, bool)> {
+    let events = said.iter().map(|(name, down)| Event {
+        down: *down,
+        name: name.to_string(),
+    });
+    own.input(ControlIn {
+        from: DRIVER,
+        epoch: own.n,
+        body: Body::Drive(Drive {
+            seq,
+            first: own.inbox.reply().events + 1,
+            events: events.collect(),
+            ..Default::default()
+        }),
+    });
+    let mut worked = Vec::new();
+    for k in 0..30 {
+        worked.extend((own.take_events().into_iter()).map(|e| (k, e.name, e.down)));
+        own.step(DT);
+    }
+    worked
+}
+
+#[test]
+fn a_press_that_comes_with_its_release_lasts_as_long_as_it_was_held() {
+    let mut own = Two::driving().own;
+    let at = |k: u32, name: &str, down| (k, name.to_string(), down);
+    let held = held_for("bell", 0.1).unwrap();
+    let said = [
+        ("bell", true),
+        (&*held, false),
+        ("bell", false),
+        ("horn", true),
+        ("horn", false),
+    ];
+    // (a press is never late, nor is any other switch, and a tap of no length is one)
+    assert_eq!(
+        worked_at(&mut own, &said, 1000),
+        [
+            at(0, "bell", true),
+            at(0, "horn", true),
+            at(0, "horn", false),
+            at(6, "bell", false),
+        ]
+    );
+    // pressed twice: each press with its release, in order
+    let twice = [&said[..3], &said[..3]].concat();
+    let worked = worked_at(&mut own, &twice, 1001);
+    let downs: Vec<_> = worked.iter().map(|w| (w.0, w.2)).collect();
+    assert_eq!(downs, [(0, true), (6, false), (6, true), (12, false)]);
+    // the mouse's: a second switch waits for its hand to be off the first
+    let held = held_for("@m0 a", 9.0).unwrap();
+    let mouse = [
+        ("@m0 a", true),
+        (&*held, false),
+        ("@m0 a", false),
+        ("@m0 b", true),
+    ];
+    let worked = worked_at(&mut own, &mouse, 1002);
+    let most = (PRESSED / DT).round() as u32;
+    assert_eq!(
+        worked,
+        [
+            at(0, "@m0 a", true),
+            at(most, "@m0 a", false),
+            at(most, "@m0 b", true)
+        ]
+    );
+}
+
+#[test]
+fn one_that_was_held_long_enough_is_let_go_at_once_and_all_when_it_is_over() {
+    let mut own = Two::driving().own;
+    assert_eq!(worked_at(&mut own, &[("bell", true)], 1000).len(), 1);
+    let held = held_for("bell", 0.5).unwrap();
+    let worked = worked_at(&mut own, &[(&held, false), ("bell", false)], 1001);
+    assert_eq!(worked, [(0, "bell".to_string(), false)]);
+    let said = [("bell", true), (&*held, false), ("bell", false)];
+    own.input(ControlIn {
+        from: DRIVER,
+        epoch: own.n,
+        body: Body::Drive(Drive {
+            seq: 1002,
+            first: own.inbox.reply().events + 1,
+            events: (said.iter())
+                .map(|(n, down)| Event {
+                    down: *down,
+                    name: n.to_string(),
+                })
+                .collect(),
+            ..Default::default()
+        }),
+    });
+    assert_eq!(own.take_events().len(), 1);
+    own.end();
+    let last = own.take_events();
+    assert!(!last.is_empty() && last.iter().all(|e| e.name == "bell" && !e.down));
+}

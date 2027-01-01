@@ -306,6 +306,8 @@ impl PoseTrack {
 mod aboard;
 #[cfg(test)]
 mod playback;
+#[cfg(test)]
+mod steered;
 
 #[cfg(test)]
 mod tests {

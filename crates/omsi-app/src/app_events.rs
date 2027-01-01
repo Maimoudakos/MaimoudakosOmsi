@@ -354,7 +354,11 @@ impl ApplicationHandler for App {
                         self.cam.look.0 = y;
                         self.cam.look.1 = p;
                     } else {
-                        let k = 0.15 * self.settings.look_sens;
+                        let k = if self.outside_afar() {
+                            0.35
+                        } else {
+                            0.15 * self.settings.look_sens
+                        };
                         self.look_by(delta.0 as f32 * k, delta.1 as f32 * k);
                     }
                 }
@@ -603,12 +607,13 @@ impl App {
         if matches!(self.view.as_str(), "driver" | "pax") && self.player.is_some() {
             self.input.wheel_zoomed_at = Some(std::time::Instant::now());
         }
-        if self.view == "outside" && self.player.is_some() && ctrl {
+        let outside = self.view == "outside" || self.outside_afar();
+        if outside && self.player.is_some() && ctrl {
             // Ctrl+wheel: the outside camera stays where it is and narrows its field of view
             // (a telephoto; OMSI's own zoom there only moves the camera, as the wheel does)
             self.zoom_by(amount);
-        } else if self.view == "outside" && self.player.is_some() {
-            let orbit = self.cam.orbit_dist(self.player.as_ref());
+        } else if outside && self.player.is_some() {
+            let orbit = self.orbit_driven();
             self.cam.orbit = Some((orbit - amount * 1.5).clamp(ORBIT_MIN, ORBIT_MAX));
         } else if matches!(self.view.as_str(), "driver" | "pax") && self.player.is_some() {
             // inside the bus the wheel zooms, as in OMSI (the camera itself stays in the seat)

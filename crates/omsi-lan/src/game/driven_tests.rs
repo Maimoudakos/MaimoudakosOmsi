@@ -155,3 +155,28 @@ fn what_is_shown_is_the_bus_our_player_drives() {
     w.hear(None, 3, Word::End, 9);
     assert_eq!(shown(&w), ours);
 }
+
+/// A link that stalled brings a slow sample and the parts of the time before it at once.
+#[test]
+fn what_comes_at_once_after_a_stall_keeps_the_wheels_whole_way() {
+    let mut game = LanGame::default();
+    game.remotes.insert(2, bus());
+    // (left and right again, and in the middle when the slow sample was taken)
+    let way = [0.0, 0.4, 0.8, 0.4, 0.0f32];
+    let sent = |k: usize| 1000 + 16 * k as u32;
+    let feed = (way.iter().enumerate()).map(|(k, v)| parts(sent(k), true, &[(0, *v)]));
+    let slow = omsi_net::vars::VarsIn {
+        id: 2,
+        table: 5,
+        sent_ms: sent(4),
+        floats: vec![(0, 0.0)],
+        ..Default::default()
+    };
+    take_values(&mut game, feed.collect(), vec![slow]);
+    for (k, v) in way.iter().enumerate() {
+        let at = game.remotes[&2]
+            .animations
+            .value(WHEEL, Some(sent(k) as f64 / 1000.0));
+        assert_eq!(at, Some(*v), "{k}");
+    }
+}

@@ -77,6 +77,8 @@ impl App {
             walker,
             inside_of: self.net.inside_remote,
             at_wheel_of: self.net.wheel.borrowing.owner(),
+            eyes_at_wheel: (self.player.as_ref())
+                .is_some_and(|p| p.wheel.shot() == Some(Default::default())),
             radio_keyed,
             collisions: self.settings.player_collisions && !self.paused,
             waving: driver.is_some_and(|d| d.waving()),

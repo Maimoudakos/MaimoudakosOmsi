@@ -3,7 +3,7 @@ use crate::on_foot::AVATAR_KEY;
 use omsi_sim::people::{BusId, remote_bus_player};
 
 impl App {
-    pub(super) fn frame_drawn(&mut self) {
+    pub(super) fn frame_drawn(&mut self, dt: f32) {
         let sim = self.player_to_drawn_pose();
         let mut aboard = false;
         let behind = self.traffic_drawn_behind();
@@ -110,6 +110,7 @@ impl App {
         if aboard {
             super::people::eyes_at_wheel(&mut super::people::AfterHumansCx::of(&mut self.parts()));
         }
+        self.shot_afar(dt);
     }
 }
 

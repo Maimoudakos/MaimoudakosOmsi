@@ -7,8 +7,8 @@ use crate::app_impl::{JumpCx, ShiftClockCx};
 crate::app::stage_ctx!(
     /// The view keys' part of the game.
     ViewKeysCx {
-        reads: [net, menus, people, world],
-        writes: [input, view, player, clock, traffic, gfx, ui]
+        reads: [net, menus, world],
+        writes: [input, view, player, people, clock, traffic, gfx, ui]
     }
 );
 
@@ -41,6 +41,13 @@ pub(super) fn view_keys(mut cx: ViewKeysCx, dt: f32) {
         // looking around with the keyboard: Alt + I/J/K/L (the plain letters
         // belong to the bus - L is the headlights in Inputs/keyboard.cfg)
         let step = 60.0 * dt;
+        // (at the wheel of another player's bus they turn the view of that one, and nothing of
+        // our own bus)
+        let afar =
+            *cx.view.view == "foot" && (cx.player.player.as_ref()).is_some_and(|p| p.wheel.away());
+        if afar {
+            cx.view.cam.look = (0.0, 0.0);
+        }
         let ctrl_alt = mirror_keys(&mut cx, dt);
         // the look keys and a controller's look buttons (view_look_*)
         let [left, right, up, down] = [
@@ -148,6 +155,16 @@ pub(super) fn view_keys(mut cx: ViewKeysCx, dt: f32) {
         if alt && cx.input.keys.contains(&KeyCode::KeyK) {
             cx.view.cam.look.1 = (cx.view.cam.look.1 - step * 0.7).max(-85.0);
         }
+        if let (true, Some(p), Some(f)) = (
+            afar && cx.view.cam.look != (0.0, 0.0),
+            cx.player.player.as_mut(),
+            cx.people.on_foot.as_mut(),
+        ) {
+            let (dx, dy) = std::mem::take(&mut cx.view.cam.look);
+            if !p.wheel.turn(dx, -dy) {
+                f.look(dx, -dy);
+            }
+        }
         if *cx.view.view != "outside" {
             cx.view.cam.look.0 = crate::input_script::cab_look_yaw(cx.view.cam.look.0);
         }
@@ -233,7 +250,8 @@ pub(super) fn view_keys(mut cx: ViewKeysCx, dt: f32) {
         );
         let zoom_in = zoom_in || cx.input.pad_zoom[0];
         let zoom_out = zoom_out || cx.input.pad_zoom[1];
-        if matches!(cx.view.view.as_str(), "driver" | "pax") {
+        let orbits = afar && cx.player.player.as_ref().is_some_and(|p| p.wheel.outside());
+        if matches!(cx.view.view.as_str(), "driver" | "pax") || (afar && !orbits) {
             if zoom_in {
                 crate::app_impl::zoom_view(cx.view.cam, cx.view.view, 3.0 * dt);
             }
@@ -242,8 +260,10 @@ pub(super) fn view_keys(mut cx: ViewKeysCx, dt: f32) {
             }
         }
         // W/S and the wheel pull the outside camera in and out
-        if *cx.view.view == "outside" {
-            let orbit = cx.view.cam.orbit_dist(cx.player.player.as_ref());
+        if *cx.view.view == "outside" || orbits {
+            let bus = cx.net.driven(cx.player.player.as_ref());
+            let reach = bus.map_or(0.0, |d| d.vehicle.orbit_reach() as f32);
+            let orbit = (cx.view.cam.orbit).unwrap_or_else(|| orbit_default(reach));
             if zoom_in || pad_in {
                 cx.view.cam.orbit = Some((orbit - 12.0 * dt).max(ORBIT_MIN));
             }
@@ -288,7 +308,13 @@ fn ride_with_the_bus(cx: &mut ViewKeysCx) {
         && !cx.view.cam.ego
         && cx.view.cam.follow.is_none()
         && !cx.input.touch.enabled;
-    let sim = cx.player.player.as_ref().map(pose_of);
+    let mut sim = cx.player.player.as_ref().map(pose_of);
+    if let Some(id) = cx.net.wheel.borrowing.owner() {
+        // (the bus driven, as this frame draws it: our own one stands where we left it)
+        cx.view.cam.free_ride.drawn = None;
+        let bus = cx.net.remotes.remotes.get(&id).map(|r| r.vehicle());
+        sim = bus.map(|v| (u64::MAX - id as u64, v.position, v.heading));
+    }
     let cam = cx.view.camera.as_mut();
     let moved = ride_frame(
         &mut cx.view.cam.free_ride,

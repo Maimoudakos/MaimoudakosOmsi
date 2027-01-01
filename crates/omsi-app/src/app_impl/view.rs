@@ -30,7 +30,10 @@ impl App {
         // a hand on the view cancels an eased Space return.
         self.cam.f1_reset = None;
         if self.view == "foot" {
-            self.foot_look(dx, dy);
+            let bus = self.player.as_mut();
+            if !bus.is_some_and(|p| p.wheel.turn(dx, dy)) {
+                self.foot_look(dx, dy);
+            }
             return;
         }
         if self.view == "free" || self.player.is_none() {

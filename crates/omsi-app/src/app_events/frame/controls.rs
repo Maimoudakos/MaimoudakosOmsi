@@ -298,7 +298,7 @@ impl App {
             // degrees do nothing and the rest too much, #1653)
             analog.steering = Some(x);
         } else if let Some((x, p)) =
-            stick.filter(|(x, p)| !keys_steer_over_idle_stick(*x, p.axes.steering))
+            stick.filter(|(x, p)| !keys_steer_over_idle_stick(*x, p.axes.turning()))
         {
             let (now, kmh) = p.wheel_now();
             self.input.pad_kmh =
@@ -545,7 +545,7 @@ impl App {
                     } else if let Some(p) = self
                         .player
                         .as_mut()
-                        .filter(|p| !p.wheel.away())
+                        .filter(|p| !p.wheel.away() && !p.wheel.shut())
                         .filter(|p| p.vehicle.ty.program.trigger(&name).is_some())
                     {
                         p.vehicle.trigger(&name);
@@ -633,8 +633,9 @@ fn wheel_after_stick(wheel: f32, x: f32, kmh: f32, to_lock_s: f32, dt: f32) -> f
     (wheel + turn).clamp(-1.0, 1.0)
 }
 
-fn keys_steer_over_idle_stick(x: f32, keys_steering: f32) -> bool {
-    x == 0.0 && keys_steering != 0.0
+fn keys_steer_over_idle_stick(x: f32, keys_turning: bool) -> bool {
+    // (one that trembles out of its dead zone still rests: it turns the wheel by 0.0025)
+    x.abs() <= 0.05 && keys_turning
 }
 
 #[cfg(test)]
@@ -693,10 +694,11 @@ mod tests {
     /// the keys' wheel back in the middle, the stick does.
     #[test]
     fn an_idle_stick_leaves_the_wheel_to_the_keys() {
-        assert!(keys_steer_over_idle_stick(0.0, 0.4));
-        assert!(keys_steer_over_idle_stick(0.0, -0.01));
-        assert!(!keys_steer_over_idle_stick(0.3, 0.4));
-        assert!(!keys_steer_over_idle_stick(0.0, 0.0));
+        assert!(keys_steer_over_idle_stick(0.0, true));
+        // (trembling at the edge of its dead zone, it had the wheel every other frame)
+        assert!(keys_steer_over_idle_stick(0.004, true));
+        assert!(!keys_steer_over_idle_stick(0.3, true));
+        assert!(!keys_steer_over_idle_stick(0.0, false));
     }
 
     /// The stick's reach and the hand's pace shrink together with the speed (#2014).
@@ -719,11 +721,9 @@ mod tests {
 
     #[test]
     fn actively_pressed_keyboard_brake_builds_despite_analog_throttle() {
-        let mut axes = omsi_sim::KeyboardAxes {
-            brake_key: true,
-            pedal_hold: true,
-            ..Default::default()
-        };
+        let mut axes = omsi_sim::KeyboardAxes::default();
+        axes.brake_key = true;
+        axes.pedal_hold = true;
         for _ in 0..10 {
             if !axes.brake_key && 0.35 > 0.05 {
                 axes.brake = 0.0;

@@ -162,7 +162,8 @@ fn bus_with_knob() -> Player {
 fn deliver(own: &mut Player, other: &mut Player) -> usize {
     own.wheel.pedals(0.05, Axes::default());
     let out = own.wheel.take_sent().1;
-    for (name, down) in &out {
+    // (how long a switch was held is for the lending, which has the release wait)
+    for (name, down) in out.iter().filter(|e| !e.0.starts_with("@w")) {
         other.hand_from_afar(Hand::parse(name).unwrap(), *down);
     }
     other.drag_from_afar();
