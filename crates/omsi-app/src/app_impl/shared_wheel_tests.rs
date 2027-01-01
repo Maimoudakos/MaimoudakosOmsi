@@ -620,3 +620,27 @@ fn the_drivers_high_beam_flash_goes_out_again() {
         assert_eq!(var(app, "beam"), Some(0.0));
     })
 }
+
+/// "As the bus": a wheel of 900 degrees turned the bus driven by the lock of our own one.
+#[test]
+fn a_controllers_wheel_turns_as_far_as_the_one_of_the_bus_driven() {
+    lent(|app, n| {
+        with_a_cab(app);
+        with_their_bus(app);
+        app.settings.wheel_lock = crate::settings::WHEEL_LOCK_BUS;
+        app.settings.wheel_range = 900.0;
+        let (own, lock) = (720.0, 1080.0);
+        (app.player.as_mut().unwrap().vehicle).set_cab_wheel_rotation(own as u32);
+        let theirs = app.net.remotes.remotes.get_mut(&DRIVER).unwrap();
+        theirs.vehicle_mut().set_cab_wheel_rotation(lock as u32);
+        let gain = |app: &mut App| {
+            app.frame_controllers(0.016);
+            app.input.controllers.as_ref().unwrap().steer_gain
+        };
+        assert!((gain(app) - 900.0 / own).abs() < 1e-3);
+        driving_theirs(app, n);
+        assert!((gain(app) - 900.0 / lock).abs() < 1e-3);
+        app.wheel_do("leave", DRIVER);
+        assert!((gain(app) - 900.0 / own).abs() < 1e-3);
+    })
+}

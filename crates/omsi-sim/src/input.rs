@@ -102,6 +102,45 @@ pub struct KeyboardAxes {
     /// had the wheel last (see `update_with`).
     rest: Option<f32>,
     had: Option<f32>,
+    /// It is gone, and the wheel stands where it left it: nobody turned it since.
+    left: bool,
+    /// The wheel's and the controller's own shaking, for the log.
+    shakes: [Shakes; 2],
+}
+
+/// Tells a wheel that shakes from one that is turned: nobody turns one back five times in
+/// 0.6 s.
+#[derive(Debug, Default, Clone, Copy)]
+struct Shakes {
+    clock: f32,
+    way: f32,
+    /// The farthest it went this way, and when it last turned back.
+    end: f32,
+    turned: [f32; 5],
+}
+
+impl Shakes {
+    /// True once as it begins to shake (by 1 % of its lock or more), then not for 5 s.
+    fn step(&mut self, dt: f32, at: f32) -> bool {
+        self.clock += dt;
+        let moved = at - self.end;
+        if moved * self.way > 0.0 || self.way == 0.0 {
+            (self.way, self.end) = (moved, at);
+            return false;
+        }
+        if moved.abs() < 0.01 {
+            return false;
+        }
+        (self.way, self.end) = (moved, at);
+        self.turned.rotate_left(1);
+        self.turned[4] = self.clock;
+        let shakes = self.turned[0] > 0.0 && self.clock - self.turned[0] < 0.6;
+        if shakes {
+            self.turned = [0.0; 5];
+            self.clock = -5.0;
+        }
+        shakes
+    }
 }
 
 /// A controller within this of the middle lets the keys have the wheel ...
@@ -122,7 +161,10 @@ impl KeyboardAxes {
     /// controller stood, one resting at the edge of its middle had the wheel in one step and
     /// the keys in the next: for as long as a key was held, it went to and fro between the two.
     pub fn update_with(&mut self, dt: f32, device: Option<f32>) -> Option<f32> {
-        let turning = self.turning();
+        // (a wheel whose driver fails to read for a moment, and is read again a quarter of a
+        // second later: the bus's went to the middle in between, and back)
+        self.left &= !(self.left_key || self.right_key || self.neutral_key);
+        let turning = self.turning() && !self.left;
         let rest = self.rest.filter(|_| turning);
         let stands = device;
         let device = device.filter(|x| match rest {
@@ -133,11 +175,22 @@ impl KeyboardAxes {
             self.rest = rest.or(stands);
             if let Some(had) = self.had.take().filter(|_| self.steering == 0.0) {
                 self.steering = had;
+                self.left = !turning;
             }
         }
         self.update(dt);
         if device.is_some() {
             (self.rest, self.had, self.steering) = (None, device, 0.0);
+            self.left = false;
+        }
+        let at = device.unwrap_or(self.steering);
+        let [wheel, own] = &mut self.shakes;
+        let own = own.step(dt, stands.unwrap_or_default());
+        if wheel.step(dt, at) || own {
+            log::warn!(
+                "the steering shakes about {at:.3}: controller {stands:?} (shakes itself: {own}), keys {turning}, {:.0} km/h",
+                self.speed_kmh
+            );
         }
         device
     }
@@ -420,6 +473,39 @@ mod tests {
             assert_eq!(back, 0, "about {rest}");
             assert!(longest < 0.03, "about {rest}: {longest}");
         }
+    }
+
+    /// A wheel that cannot be read for a quarter of a second, twice, on its way through the
+    /// middle.
+    #[test]
+    fn a_wheel_that_is_not_read_for_a_moment_leaves_the_bus_steered_as_it_was() {
+        let mut a = KeyboardAxes {
+            speed_kmh: 40.0,
+            ..Default::default()
+        };
+        let hand = |k: i32| 0.3 * (k as f32 * 0.02).cos();
+        let mut last = hand(0);
+        for k in 0..200 {
+            let read = !(60..75).contains(&k) && !(80..95).contains(&k);
+            let device = read.then(|| hand(k));
+            let at = a.update_with(1.0 / 60.0, device).unwrap_or(a.steering);
+            assert!((at - last).abs() < 0.1, "{k}: {last} to {at}");
+            assert!(!read || at == hand(k), "{k}: it is followed again at once");
+            last = at;
+        }
+    }
+
+    #[test]
+    fn a_wheel_that_shakes_is_told_from_one_that_is_turned() {
+        let told = |way: fn(f32) -> f32| {
+            let mut s = Shakes::default();
+            (0..240)
+                .filter(|k| s.step(1.0 / 60.0, way(*k as f32 / 60.0)))
+                .count()
+        };
+        assert_eq!(told(|t| 0.05 * (t * 40.0).sin()), 1);
+        assert_eq!(told(|t| 0.6 * (t * 9.0).sin()), 0, "quick left and right");
+        assert_eq!(told(|t| 0.004 * (t * 40.0).sin()), 0, "a hand's tremble");
     }
 
     #[test]

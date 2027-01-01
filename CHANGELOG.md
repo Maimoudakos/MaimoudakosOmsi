@@ -1014,6 +1014,9 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
   the frame and not of the simulation step that moved them, and drawn by a clock that the frames shook.
 - **The steering no longer shakes with a controller plugged in and a key held**: a stick or wheel that rests a
   little beside its middle took the steering from the keys and lost it again, many times a second.
+- **A steering wheel in another player's bus**: it has its force feedback there, and with the lock "as the bus" it
+  turns as far as that bus's and not your own one's. In any bus, a wheel that cannot be read for a moment leaves the
+  steering where it was: it went to the middle and back.
 - **AI cars no longer jump back and forth for the guests of a multiplayer game**: the host told where a car was
   at its last simulation step under the time of the frame. It now tells where the car is at that time.
 - **Bicycles have their rider in a multiplayer game**: the guests saw them roll by with nobody on them, and the
