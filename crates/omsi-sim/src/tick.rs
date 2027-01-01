@@ -129,6 +129,11 @@ impl FixedStep {
         }
     }
 
+    /// How long ago the last tick ended (s), whole ticks still to be made up included.
+    pub fn since_tick(&self) -> f32 {
+        self.accum as f32
+    }
+
     /// Where the picture stands between the last two ticks.
     pub fn alpha(&self) -> f32 {
         ((self.accum / self.dt as f64) as f32).clamp(0.0, 1.0)

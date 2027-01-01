@@ -15,7 +15,8 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
   beside the seat, and are back in it once the same page has taken the wheel back, which works at once; if
   their connection fails, the bus brakes by itself. A player in your bus can also ask for its wheel ("Ask to
   drive their bus" on your page of their list), and you let them or not. The speed, the information bar and the
-  navigator show the bus you drive, and the driver's camera keys work in it. Everybody involved needs this
+  navigator show the bus you drive, and the driver's camera keys work in it. Two players can
+  drive each other's buses at the same time, and each of the two rides ends by itself. Everybody involved needs this
   version, the host too.
 - **Passengers ask the driver** (off by default): now and then somebody getting on asks whether the bus stops
   where they are going, when it gets there or whether it is the right way. Answer with a click or a key; a
@@ -1008,6 +1009,8 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 - **Shrubs and hedges no longer change as the bus passes them** with *Detailed trees* on: leaves came
   out of them from 22 m on, so each bush looked as if it were there twice.
 - **The broken glass on the road stays in sight as you zoom out** in the outside view: the road covered it.
+- **Other players' buses go evenly, also from the seat of one you drive**: they were told of under the time of
+  the frame and not of the simulation step that moved them, and drawn by a clock that the frames shook.
 - **AI cars no longer jump back and forth for the guests of a multiplayer game**: the host told where a car was
   at its last simulation step under the time of the frame. It now tells where the car is at that time.
 - **Bicycles have their rider in a multiplayer game**: the guests saw them roll by with nobody on them, and the

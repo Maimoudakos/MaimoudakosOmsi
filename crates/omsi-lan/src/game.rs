@@ -346,6 +346,8 @@ pub enum WorldUpdate {
 /// the chat, the sync tables and the host's world as far as it was taken over.
 #[derive(Default)]
 pub struct LanGame {
+    /// The frame's moment on the clock of `lan_now` (ms).
+    frame: omsi_net::frame_clock::FrameClock,
     pub remotes: hashbrown::HashMap<u32, RemoteVehicle>,
     /// The players who are friends (`omsi_net::friend_seat`), looked up every two seconds.
     pub friends: hashbrown::HashSet<u32>,
@@ -1979,6 +1981,7 @@ pub fn tick_receive(
     net: Option<&Network>,
     frame: &LanInput,
 ) -> Vec<WorldUpdate> {
+    let now = game.frame.step(dt, lan_now() * 1000.0) / 1000.0;
     let Sent { mut updates, gone } = sent;
     if lan.role == Role::Client {
         crate::mods::line::follow(lan);
@@ -2212,7 +2215,7 @@ pub fn tick_receive(
             rv.take_samples(&peer.history);
         }
         let every = remote_script_every(args.server, frame, pose.id, rv.vehicle.position);
-        match rv.interpolated() {
+        match rv.interpolated(now) {
             Some(mut ip) => {
                 // (who they are, what their bus shows: the newest state's)
                 ip.set_info(&pose);

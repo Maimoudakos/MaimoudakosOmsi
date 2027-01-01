@@ -107,6 +107,7 @@ pub mod world;
 pub use traffic_net::TrafficNetStats;
 pub mod ai_context;
 pub mod control;
+pub mod frame_clock;
 pub mod freetex;
 pub mod scripttex;
 pub mod sounds;
@@ -1595,7 +1596,9 @@ pub struct LanSession {
     /// a state carried the moment of sending, some milliseconds after the moment of the
     /// frame it shows, more or less as the frame took long or not - the others drew the
     /// bus between states a little too far apart or too close, on and on: the jitter.
-    frame_ms: Option<f64>,
+    frame: frame_clock::FrameClock,
+    /// How long before that moment our bus and we ourselves were as they are now (ms).
+    behind_ms: f64,
     /// Bytes of world datagrams and descriptions sent / received so far.
     world_sent: Cell<u64>,
     pub world_received: u64,
@@ -1761,7 +1764,8 @@ impl LanSession {
             world_up: Vec::new(),
             descs_up: Vec::new(),
             started: now,
-            frame_ms: None,
+            frame: Default::default(),
+            behind_ms: 0.0,
             world_sent: Cell::new(0),
             world_received: 0,
             bridge: None,
@@ -2314,9 +2318,21 @@ impl LanSession {
 
     /// The moment of this frame on our clock (ms), for stamping what is sent of it.
     pub fn stamp_ms(&self) -> u32 {
-        self.frame_ms
-            .map(|m| m.max(0.0) as u32)
-            .unwrap_or_else(|| self.world_ms())
+        self.frame
+            .now()
+            .map_or_else(|| self.world_ms(), |m| m.max(0.0) as u32)
+    }
+
+    /// The simulation last moved our bus `seconds` before the frame's moment: it goes on in
+    /// steps of its own, not once a frame. Told every frame, before `tick`.
+    pub fn set_behind(&mut self, seconds: f32) {
+        self.behind_ms = seconds as f64 * 1000.0;
+    }
+
+    /// The moment our bus was where it is now, for stamping what is sent of it.
+    pub fn own_stamp_ms(&self) -> u32 {
+        let ms = |m: f64| (m - self.behind_ms).max(1.0).round() as u32;
+        self.frame.now().map_or_else(|| self.world_ms().max(1), ms)
     }
 
     /// The address of player `id` (host).
@@ -2571,21 +2587,7 @@ impl LanSession {
     pub fn tick(&mut self, dt: f32, mine: &Pose) -> Vec<u32> {
         let mut gone = std::mem::take(&mut self.gone_asleep);
         let wall = self.started.elapsed().as_secs_f64() * 1000.0;
-        self.frame_ms = Some(match self.frame_ms {
-            Some(prev) => {
-                let c = prev + dt as f64 * 1000.0;
-                // (a frame longer than the step the game takes, or a pause: the wall again;
-                // ahead of it, it waits - it never goes back)
-                if wall - c > 250.0 {
-                    wall
-                } else if c - wall > 250.0 {
-                    prev
-                } else {
-                    (c + (wall - c) * 0.05).max(prev)
-                }
-            }
-            None => wall,
-        });
+        self.frame.step(dt, wall);
         if let Some(b) = self.bridge.as_mut() {
             b.tick(dt, &self.socket);
             // the host's addresses the rendezvous told (a client still trying)
@@ -2865,7 +2867,7 @@ impl LanSession {
             self.last_state = body.to_vec();
             self.seq = self.seq.wrapping_add(1);
             // stamped with the moment of the frame it shows (see `Pose::sent_ms`)
-            p.sent_ms = self.stamp_ms().max(1);
+            p.sent_ms = self.own_stamp_ms();
             let data = wire::encode_state(&p, PROTOCOL as u8, self.seq);
             match self.role {
                 Role::Host => self.broadcast(&data, None),

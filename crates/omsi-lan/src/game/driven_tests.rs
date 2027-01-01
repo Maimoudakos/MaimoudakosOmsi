@@ -53,7 +53,8 @@ fn wheel_is_late(driven: bool) -> f64 {
             rv.animations.push(WHEEL, p.sent_ms, value);
         }
     }
-    rv.interpolated().expect("states to draw");
+    rv.interpolated(crate::remote::lan_now())
+        .expect("states to draw");
     2.0 - rv.animations.value(WHEEL, rv.animation_time).unwrap() as f64
 }
 
@@ -96,10 +97,10 @@ fn late_and_foreign_parts_change_nothing_and_without_news_the_slower_samples_do(
     assert_eq!(rv.synced.get(&LAMP), Some(&1.0));
     assert_eq!(rv.animations.value(WHEEL, Some(2.0)), Some(1.0));
     assert!(rv.parts.fresh());
-    rv.interpolated();
+    rv.interpolated(crate::remote::lan_now());
     assert_eq!(rv.track.min_delay, 0.0);
     rv.parts.at = Instant::now().checked_sub(LAPSE);
-    rv.interpolated();
+    rv.interpolated(crate::remote::lan_now());
     assert!(rv.track.min_delay > 0.2);
     // their game began anew: its clock starts over
     rv.take_parts(parts(60_000, true, &[]));

@@ -574,10 +574,10 @@ impl Player {
     /// momentary switch stays where the hand left it (a pedal held down for the steering
     /// column's adjustment, #769) until it is clicked and let go again.
     pub(crate) fn release_keeping(&mut self) {
+        self.wheel.let_go(true);
         if self.wheel.shut() {
             return;
         }
-        self.wheel.let_go(true);
         if let Some(i) = self.pressed_mesh.take() {
             let def = &self.vehicle.ty.model.meshes[self.vehicle.ty.meshes[i].def_index];
             log::info!(
@@ -626,10 +626,10 @@ impl Player {
 
     fn release_mouse(&mut self, allow_auto_drag: bool) {
         // (a switch held now is held by another player, who drives this bus)
+        self.wheel.let_go(false);
         if self.wheel.shut() {
             return;
         }
-        self.wheel.let_go(false);
         if let Some(click) = self.unframed_click.as_mut() {
             click.let_go(allow_auto_drag);
             return;

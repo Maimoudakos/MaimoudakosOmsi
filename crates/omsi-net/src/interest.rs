@@ -7,7 +7,7 @@
 //! acknowledgements were more variable datagrams than a player may send, and the host
 //! dropped them along with the player's variables.
 
-use super::{Peer, traffic_table};
+use super::{Peer, Pose, traffic_table};
 use std::time::{Duration, Instant};
 
 /// Players farther apart than this (m) are passed on one state in `FAR_STATES` (four a second
@@ -30,6 +30,25 @@ pub(super) fn apart(a: Option<[f64; 3]>, b: Option<[f64; 3]>) -> f64 {
     a.zip(b).map_or(0.0, |(a, b)| {
         (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
     })
+}
+
+/// Where a player and their bus are. (Who left it to another, or rides in somebody else's,
+/// is not where it is: what their game tells of either is for who is near to one of them.)
+pub(super) type Places = [Option<[f64; 3]>; 2];
+
+pub(super) fn places(p: &Pose) -> Places {
+    [
+        p.walker.map(|w| [w.x, w.y, w.z]),
+        p.has_vehicle().then_some([p.x, p.y, p.z]),
+    ]
+}
+
+/// How far apart (m) the nearest two of their places are; not at all as `apart` has it.
+pub(super) fn between(a: Places, b: Places) -> f64 {
+    let pairs = a.into_iter().flatten();
+    let pairs = pairs.flat_map(|a| b.into_iter().flatten().map(move |b| (a, b)));
+    let near = pairs.map(|(a, b)| apart(Some(a), Some(b))).reduce(f64::min);
+    near.unwrap_or(0.0)
 }
 
 /// A long string as its fragments and acknowledgements name it: its owner's connection, the
@@ -67,7 +86,6 @@ impl Peer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Pose;
 
     #[test]
     fn players_are_as_far_apart_as_they_stand_and_never_from_nowhere() {
@@ -78,6 +96,31 @@ mod tests {
             (apart(None, at(5000.0)), apart(at(5000.0), None)),
             (0.0, 0.0)
         );
+    }
+
+    #[test]
+    fn a_player_in_anothers_bus_is_near_both_that_one_and_their_own() {
+        let player = |bus: f64, walks: Option<f64>| {
+            places(&Pose {
+                bus: "a.bus".into(),
+                flags: crate::FLAG_VEHICLE,
+                x: bus,
+                walker: walks.map(|x| crate::Walker {
+                    x,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        };
+        // (each in the other's bus, five kilometres apart)
+        let (a, b) = (player(0.0, Some(5000.0)), player(5000.0, Some(0.0)));
+        assert_eq!((between(a, b), between(b, a)), (0.0, 0.0));
+        assert_eq!(between(player(0.0, None), player(5000.0, None)), 5000.0);
+        assert_eq!(
+            between(player(0.0, None), player(5000.0, Some(300.0))),
+            300.0
+        );
+        assert_eq!(between(player(0.0, None), Default::default()), 0.0);
     }
 
     #[test]

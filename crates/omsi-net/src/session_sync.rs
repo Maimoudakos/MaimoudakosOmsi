@@ -238,7 +238,7 @@ impl LanSession {
 
     /// Model animation variables, sampled on the same clock as the vehicle pose.
     pub fn send_animation_vars(&mut self, table: u32, values: &[(u16, f32)], dt: f32) {
-        let sent_ms = self.stamp_ms();
+        let sent_ms = self.own_stamp_ms();
         for packet in
             self.animation_sender
                 .tick(PROTOCOL as u8, self.my_id, table, sent_ms, values, dt)

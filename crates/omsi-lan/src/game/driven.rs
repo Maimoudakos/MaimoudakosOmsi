@@ -42,7 +42,7 @@ pub(super) fn seen<'a>(
 
 impl RemoteVehicle {
     /// Their state as it is drawn now (see `crate::remote::PoseTrack::interpolated`).
-    pub(super) fn interpolated(&mut self) -> Option<Pose> {
+    pub(super) fn interpolated(&mut self, now: f64) -> Option<Pose> {
         // (driven by us, the parts come with the bus and are drawn with it)
         let animation_gap = if self.table.animations.is_empty() || self.parts.fresh() {
             0.0
@@ -54,7 +54,7 @@ impl RemoteVehicle {
         } else {
             animation_gap * 2.0 + 0.02
         };
-        let pose = self.track.interpolated();
+        let pose = self.track.interpolated(now);
         self.animation_time = self.track.animation_time;
         pose
     }

@@ -56,11 +56,21 @@ impl Player {
         text
     }
 
+    /// What this bus's driver or the bus itself does to it, wherever its own player is: the
+    /// pedals of one at the wheel of another's bus are that bus's, and stay as they are.
+    pub(crate) fn for_this_bus(&mut self, work: impl FnOnce(&mut Self)) {
+        let was = self.wheel.let_in(true);
+        let theirs = (self.wheel.driven().is_some()).then(|| self.axes.clone());
+        work(self);
+        if let Some(axes) = theirs {
+            self.axes = axes;
+        }
+        self.wheel.let_in(was);
+    }
+
     /// The driver's mouse on a switch of this bus.
     pub(crate) fn hand_from_afar(&mut self, hand: Hand, down: bool) {
-        let was = self.wheel.let_in(true);
-        self.move_hand(hand, down);
-        self.wheel.let_in(was);
+        self.for_this_bus(|p| p.move_hand(hand, down));
     }
 
     fn move_hand(&mut self, hand: Hand, down: bool) {
@@ -103,9 +113,7 @@ impl Player {
     /// Once a frame, after the scripts: a switch held is dragged, moved or not.
     pub(crate) fn drag_from_afar(&mut self) {
         if let Some((x, y)) = self.wheel.hand.as_mut().map(std::mem::take) {
-            let was = self.wheel.let_in(true);
-            self.drag(x, y);
-            self.wheel.let_in(was);
+            self.for_this_bus(|p| p.drag(x, y));
         }
     }
 
@@ -142,9 +150,7 @@ impl Player {
             self.held_repeat.release(key);
         }
         let Some(engine) = engine else {
-            let was = self.wheel.let_in(true);
-            self.action(name, down);
-            self.wheel.let_in(was);
+            self.for_this_bus(|p| drop(p.action(name, down)));
             return;
         };
         if down {

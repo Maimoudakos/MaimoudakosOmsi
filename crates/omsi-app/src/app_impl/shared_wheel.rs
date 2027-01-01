@@ -73,7 +73,12 @@ impl App {
         if !std::mem::take(&mut self.net.wheel.got_up) {
             return;
         }
-        let inside = self.foot_bus() == Some(crate::humans::BusId::Player);
+        let bus = self.foot_bus();
+        if bus.is_some_and(|b| b != crate::humans::BusId::Player) {
+            // (in another's bus by now, perhaps at its wheel)
+            return;
+        }
+        let inside = bus.is_some();
         let stand = (self.session.humans.as_mut())
             .zip(self.player.as_ref())
             .and_then(|(h, p)| h.driver_stand(&p.vehicle));
@@ -110,15 +115,19 @@ impl App {
             p.wheel.set_afar(axes);
         }
         for e in events {
-            self.let_driver_in(true);
+            let Some(p) = self.player.as_mut() else {
+                return;
+            };
+            // (our player's own pedals may be those of the bus we drive)
+            let theirs = p.wheel.away().then(|| p.axes.clone());
+            p.wheel.let_in(true);
             self.work_afar(&e.name, e.down);
-            self.let_driver_in(false);
-        }
-    }
-
-    fn let_driver_in(&mut self, on: bool) {
-        if let Some(p) = self.player.as_mut() {
-            p.wheel.let_in(on);
+            if let Some(p) = self.player.as_mut() {
+                p.wheel.let_in(false);
+                if let Some(axes) = theirs {
+                    p.axes = axes;
+                }
+            }
         }
     }
 
@@ -131,7 +140,11 @@ impl App {
             return;
         }
         match name {
-            wheel::FLASH => drop(self.game_action_pressed("headlight_flash", down)),
+            wheel::FLASH => {
+                if let Some(p) = self.player.as_mut() {
+                    p.high_beam_flash(down);
+                }
+            }
             wheel::SERVICE if down => self.toggle_service(),
             wheel::GEAR_UP | wheel::GEAR_DOWN if down => {
                 self.shift_gear(name == wheel::GEAR_UP);
@@ -163,6 +176,13 @@ impl App {
                 News::Wanted(id) if self.player.is_none() || !self.rides_with_us(id) => {
                     self.net.wheel.deny(self.net.lan.as_mut(), id);
                     continue;
+                }
+                // (at the wheel of another's bus the keys held are that bus's, and go on)
+                News::Lent(_) if self.net.wheel.borrowing.owner().is_some() => {
+                    self.input.autopilot = None;
+                    if let Some(p) = self.player.as_mut() {
+                        p.cruise = None;
+                    }
                 }
                 News::Lent(_) => {
                     self.release_vehicle_keys();
@@ -277,13 +297,11 @@ impl App {
         true
     }
 
-    /// Can we drive the bus of player `id`: we are in it, it is here as itself, and our own
-    /// is not in somebody else's hands.
+    /// Can we drive the bus of player `id`: we are in it, and it is here as itself. (Our own may
+    /// be in somebody else's hands, theirs too.)
     fn may_borrow(&self, id: u32) -> bool {
         let here = (self.net.remotes.remotes.get(&id)).is_some_and(|r| !r.stand_in && !r.fallback);
-        here && self.player.is_some()
-            && self.net.inside_remote == Some(id)
-            && self.net.wheel.lending.peer().is_none()
+        here && self.player.is_some() && self.net.inside_remote == Some(id)
     }
 
     /// Player `id` is in our bus.

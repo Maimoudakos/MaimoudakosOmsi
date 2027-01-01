@@ -1288,7 +1288,7 @@ impl Player {
         self.tick_auto_drag(dt);
         // (the script's trigger only, as Omsi.exe calls it: no alias, no log line a frame)
         for name in self.held_repeat.due() {
-            if !self.wheel.away() && self.vehicle.ty.program.trigger(&name).is_some() {
+            if !self.wheel.left_alone() && self.vehicle.ty.program.trigger(&name).is_some() {
                 self.vehicle.trigger(&name);
             }
         }
@@ -1323,9 +1323,11 @@ impl Player {
         let (throttle, brake) = self.wheel.pedals(dt, own);
         let (throttle, brake) = self.cruise_pedals(dt, throttle, brake);
         // (the cruise control's pedals: the automated manual shifts up under it)
-        if !self.wheel.away() {
-            self.auto_clutch_bite(throttle);
-            self.tick_auto_shift(dt, throttle, brake);
+        if !self.wheel.left_alone() {
+            self.for_this_bus(|p| {
+                p.auto_clutch_bite(throttle);
+                p.tick_auto_shift(dt, throttle, brake);
+            });
         }
         let (throttle, brake) = rp_speed_limit::controls(
             f64::from(self.vehicle.physics.velocity_kmh()),
@@ -1350,7 +1352,7 @@ impl Player {
             // (a wheel at rest does not hold against the keys)
             steering: analog_steering.unwrap_or(self.axes.steering),
         };
-        (controls.clutch, controls.steering) = if self.wheel.away() {
+        (controls.clutch, controls.steering) = if self.wheel.left_alone() {
             // (as it stands: its wheel where it was, its engine not stalled in gear)
             let manual = self.vehicle.ty.program.manual_gearbox();
             (f32::from(manual), self.vehicle.physics.controls.steering)
@@ -1377,7 +1379,7 @@ impl Player {
             self.vehicle.host.trigger_mark(),
         );
         self.vehicle.update_with_physical_wheel(dt, wheel);
-        self.settle_click();
+        self.for_this_bus(Self::settle_click);
         self.let_go_after_frame(dt);
         if let Some(keep) = kept_indicator(
             self.blinker_cancel,

@@ -59,10 +59,10 @@ impl LanSession {
     /// yes to (the player, and how far it is from `from`: `interest`). It leaves with the
     /// bundles of this `receive` (`flush_relays`), in the order it came.
     pub(super) fn relay(&mut self, data: &[u8], from: u32, wanted: impl Fn(&Peer, f64) -> bool) {
-        let at = |p: &Peer| voice_net::place_of(&p.pose);
-        let sender = self.peers.get(&from).and_then(at);
+        let at = |p: &Peer| interest::places(&p.pose);
+        let sender = self.peers.get(&from).map(at).unwrap_or_default();
         self.bundle(data, |id, peer| {
-            id != from && wanted(peer, interest::apart(sender, at(peer)))
+            id != from && wanted(peer, interest::between(sender, at(peer)))
         });
     }
 

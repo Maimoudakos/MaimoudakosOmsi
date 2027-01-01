@@ -328,3 +328,128 @@ fn the_camera_keys_leave_the_own_bus_alone_at_the_wheel_of_anothers() {
         assert_eq!(app.player.as_ref().unwrap().cam_choice, (0, 0));
     })
 }
+
+/// The bus of player 2, which our player is in.
+fn aboard_theirs(app: &mut App) {
+    let bus = crate::humans::BusId::Ai(crate::humans::remote_bus_id(DRIVER));
+    let mut walker = crate::on_foot::tests::walker();
+    walker.inside = Some((bus, glam::Vec3::ZERO));
+    app.session.on_foot = Some(walker);
+    app.view = "foot".into();
+}
+
+/// ... and which they have lent us, under number `n`.
+fn driving_theirs(app: &mut App, n: u32) {
+    aboard_theirs(app);
+    let w = &mut app.net.wheel.borrowing;
+    w.hear(DRIVER, Word::Offer, n);
+    w.answer(true);
+    app.wheel_word(DRIVER, Word::Go, n);
+    app.tick_wheel(0.016);
+    assert_eq!(app.net.wheel.borrowing.owner(), Some(DRIVER));
+}
+
+fn tick(app: &mut App) -> omsi_sim::Controls {
+    let p = app.player.as_mut().unwrap();
+    p.tick(0.016, None, true, false, 0.0, true);
+    p.vehicle.physics.controls
+}
+
+fn var(app: &App, name: &str) -> Option<f32> {
+    app.player.as_ref().unwrap().vehicle.var(name)
+}
+
+#[test]
+fn both_players_drive_each_others_bus_and_neither_works_the_wrong_one() {
+    for lent_first in [true, false] {
+        lent(|app, n| {
+            with_a_cab(app);
+            if lent_first {
+                driven(app, n);
+                driving_theirs(app, n);
+            } else {
+                // (their wheel first, under the very number of ours)
+                driving_theirs(app, n);
+                let p = app.player.as_mut().unwrap();
+                p.axes.throttle_key = true;
+                assert_eq!(tick(app).brake, 1.0, "ours stands braked meanwhile");
+                driven(app, n);
+                let held = app.player.as_ref().unwrap().axes.throttle_key;
+                assert!(held, "the pedal of theirs is not let go for it");
+            }
+            assert!(app.session.on_foot.is_some() && app.view == "foot");
+            // our pedals and wheel are for theirs, and their driver's for ours
+            let p = app.player.as_mut().unwrap();
+            p.axes.throttle_key = false;
+            (p.axes.throttle, p.axes.brake, p.axes.steering) = (0.0, 1.0, 0.0);
+            p.axes.pedal_hold = true;
+            let c = tick(app);
+            assert_eq!((c.throttle, c.brake), (0.5, 0.0));
+            let p = app.player.as_mut().unwrap();
+            assert_eq!(p.wheel.take_sent().0.brake, 1.0);
+            // their switch works ours, and ours theirs
+            app.vehicle_action("offs", true);
+            drive(app, n, 2, 0.5, horn_event());
+            app.tick_wheel(0.016);
+            assert_eq!(var(app, "horn"), Some(1.0));
+            let p = app.player.as_mut().unwrap();
+            assert!(p.axes.brake > 0.99, "and our foot stays where it is");
+            app.vehicle_action("horn", true);
+            app.vehicle_action("horn", false);
+            assert_eq!((var(app, "horn"), var(app, "offs")), (Some(1.0), Some(0.0)));
+            let p = app.player.as_mut().unwrap();
+            let sent = p.wheel.take_sent().1;
+            let horn: Vec<_> = sent.iter().filter(|s| s.0 == "horn").map(|s| s.1).collect();
+            assert_eq!(horn, [true, false]);
+        });
+    }
+}
+
+#[test]
+fn each_of_two_rides_ends_without_the_other() {
+    // ours taken back while we drive theirs: we stay at their wheel, and ours brakes
+    lent(|app, n| {
+        with_a_cab(app);
+        driven(app, n);
+        assert!(app.net.wheel.got_up);
+        driving_theirs(app, n);
+        app.wheel_do("back", DRIVER);
+        assert_eq!(app.net.wheel.borrowing.owner(), Some(DRIVER));
+        assert!(app.session.on_foot.is_some() && app.view == "foot");
+        let p = app.player.as_ref().unwrap();
+        assert!(p.wheel.away() && p.wheel.afar.is_none());
+        for _ in 0..120 {
+            tick(app);
+        }
+        let c = tick(app);
+        assert_eq!((c.throttle, c.brake), (0.0, 1.0));
+    });
+    // theirs given back while they drive ours: they go on
+    lent(|app, n| {
+        with_a_cab(app);
+        driven(app, n);
+        driving_theirs(app, n);
+        app.wheel_do("leave", DRIVER);
+        assert_eq!(app.net.wheel.lending.driver(), Some(DRIVER));
+        let c = tick(app);
+        assert_eq!((c.throttle, c.brake), (0.5, 0.0));
+        assert!(!app.player.as_ref().unwrap().wheel.away());
+        app.back_to_bus();
+        assert!(app.session.on_foot.is_some(), "the seat of ours is theirs");
+        // (what we press now is kept from ours)
+        app.vehicle_action("horn", true);
+        assert_eq!(var(app, "horn"), Some(0.0));
+    });
+    // the session over: both, and nobody is taken out of the bus they are in
+    lent(|app, n| {
+        with_a_cab(app);
+        driven(app, n);
+        driving_theirs(app, n);
+        app.net.lan = None;
+        app.tick_wheel(0.016);
+        let w = &app.net.wheel;
+        assert_eq!((w.lending.peer(), w.borrowing.owner()), (None, None));
+        assert!(app.session.on_foot.is_some());
+        assert_eq!(tick(app).throttle, 0.0);
+    });
+}

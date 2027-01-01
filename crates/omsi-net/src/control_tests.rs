@@ -277,7 +277,8 @@ fn the_host_passes_the_input_to_the_owner_and_the_answer_to_the_driver_alone() {
                 let x = if k == owner { step as f64 } else { 500.0 };
                 s.tick(1.0 / 60.0, &crate::tests::pose(x));
             }
-            std::thread::sleep(Duration::from_millis(2));
+            // (a new moment for each: an answer goes once for each step of the bus)
+            std::thread::sleep(Duration::from_millis(5));
             for (k, s) in all.iter_mut().enumerate() {
                 for c in s.take_control() {
                     // (from the one before)
@@ -364,6 +365,32 @@ fn more_parts_than_a_datagram_holds_take_turns() {
 }
 
 #[test]
+fn each_step_of_the_bus_is_told_once_at_any_frame_rate() {
+    const TICK: f64 = 1000.0 / 60.0;
+    for fps in [60.0f64, 59.94, 75.0, 144.0, 240.0] {
+        let (mut pace, mut told) = (Pace::default(), Vec::new());
+        let mut steps = std::collections::BTreeSet::new();
+        for k in 1..(5.0 * fps) as u32 {
+            // (a frame's moment, less the time since the last whole step)
+            let ms = 1000.0 + k as f64 * 1000.0 / fps;
+            let since = (ms - 1000.0) % TICK;
+            let step = ((ms - since - 1000.0) / TICK).round() as u32;
+            steps.insert(step);
+            if pace.due(1.0 / fps as f32, (ms - since).round() as u32) {
+                told.push(step);
+            }
+        }
+        // (all that a frame saw, but for the first)
+        let steps: Vec<_> = steps.into_iter().filter(|s| *s >= told[0]).collect();
+        assert_eq!(told, steps, "{fps}");
+    }
+    // a bus that stands still in a pause is told of too, less often
+    let mut pace = Pace::default();
+    let told = (0..60).filter(|_| pace.due(1.0 / 60.0, 1000)).count();
+    assert!((15..=31).contains(&told), "{told}");
+}
+
+#[test]
 fn the_moving_parts_reach_the_driver_alone_and_as_often_as_the_answers() {
     let mut all = session();
     for (owner, driver) in [(1usize, 2usize), (0, 2), (1, 0)] {
@@ -377,7 +404,8 @@ fn the_moving_parts_reach_the_driver_alone_and_as_often_as_the_answers() {
             for s in &mut all {
                 s.tick(1.0 / 60.0, &crate::tests::pose(0.0));
             }
-            std::thread::sleep(Duration::from_millis(2));
+            // (a new moment for each: an answer goes once for each step of the bus)
+            std::thread::sleep(Duration::from_millis(5));
             for (k, s) in all.iter_mut().enumerate() {
                 let parts = s.take_parts();
                 assert!(parts.is_empty() || k == driver, "{k}");

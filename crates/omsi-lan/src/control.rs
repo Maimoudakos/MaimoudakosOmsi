@@ -15,7 +15,8 @@
 //! drive go <n>         ->                    the inputs come, and are answered
 //! drive offer <n + 1>  ->                    the link was lost and is back: the driver's game
 //!                      <-     drive yes ...  agrees by itself, off the throttle
-//! drive end <n>        <->    drive end <n>  either, at any time
+//! drive end <n>        ->                    the owner takes the bus back, at any time
+//!                      <-     drive leave <n>  the driver gets up, at any time
 //!
 //!                      <-     drive ask <m>  a player asks for the wheel: the owner is asked
 //! drive offer <n>      ->                    ... and lends it as above, which the driver's
@@ -24,6 +25,10 @@
 //! ```
 //!
 //! `<m>` numbers what is asked for, and is no lending's.
+//!
+//! Two players may have each other's bus at once: two lendings, each numbered by the game that
+//! owns its bus. So every word is one of the owner's or one of the driver's, never both: the
+//! same number may well be under way the other way round.
 //!
 //! `<n>` numbers the lending. Whatever carries another number is from one that has ended and
 //! moves nothing, however late it comes, and the numbers go up. A link that fails for longer
@@ -49,7 +54,7 @@ const AGAIN: f32 = 0.5;
 const OFFER: f32 = 60.0;
 /// Asked for no more once it is not said for this long.
 const UNASKED: f32 = 5.0;
-/// The other's `end` is said this often, for a link that loses some.
+/// The `end` or `leave` of a lending is said this often, for a link that loses some.
 const ENDS: u32 = 4;
 /// The throttle counts as let go below this.
 const AT_REST: f32 = 0.05;
@@ -61,17 +66,20 @@ pub enum Word {
     Yes,
     No,
     Go,
+    /// The owner's end of it, and the driver's.
     End,
+    Leave,
     Ask,
     Deny,
 }
 
-const WORDS: [(Word, &str); 7] = [
+const WORDS: [(Word, &str); 8] = [
     (Word::Offer, "offer"),
     (Word::Yes, "yes"),
     (Word::No, "no"),
     (Word::Go, "go"),
     (Word::End, "end"),
+    (Word::Leave, "leave"),
     (Word::Ask, "ask"),
     (Word::Deny, "deny"),
 ];
@@ -146,10 +154,10 @@ fn add_end(ends: &mut Ends, to: u32, n: u32, times: u32) {
     }
 }
 
-fn say_ends(ends: &mut Ends, again: bool, told: &mut Told) {
+fn say_ends(ends: &mut Ends, word: Word, again: bool, told: &mut Told) {
     if again {
         for e in ends.iter_mut() {
-            told.say.push((e.0, line(Word::End, e.1)));
+            told.say.push((e.0, line(word, e.1)));
             e.2 -= 1;
         }
         ends.retain(|e| e.2 > 0);
@@ -243,7 +251,7 @@ impl Lending {
                 None
             }
             // (a driver we lost may not have heard the new number)
-            Word::No | Word::End
+            Word::No | Word::Leave
                 if ours || theirs && self.stage == Stage::Lost && n.wrapping_add(1) == self.n =>
             {
                 self.release();
@@ -288,7 +296,7 @@ impl Lending {
         if again {
             self.said = 0.0;
         }
-        say_ends(&mut self.ends, again, &mut told);
+        say_ends(&mut self.ends, Word::End, again, &mut told);
         match self.stage {
             Stage::Offered => {
                 if self.age > OFFER {
@@ -491,7 +499,7 @@ impl Borrowing {
         if again {
             self.said = 0.0;
         }
-        say_ends(&mut self.ends, again, &mut told);
+        say_ends(&mut self.ends, Word::Leave, again, &mut told);
         match self.stage {
             Stage::Lost if self.again && at_rest(axes) => {
                 (self.stage, self.age, self.said) = (Stage::Agreed, 0.0, AGAIN);

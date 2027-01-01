@@ -12,6 +12,10 @@ impl App {
         if let Some(t) = self.session.traffic.as_mut() {
             t.behind = behind;
         }
+        if let Some(lan) = self.net.lan.as_mut() {
+            // (our bus is where the last tick left it, which was not at the frame's moment)
+            lan.set_behind(self.fixed_tick.step.since_tick());
+        }
         self.tick_lan(dt);
     }
 
@@ -163,9 +167,21 @@ crate::app::stage_ctx!(
 
 /// After the people: the walker aboard a bus where the bus is this frame, and the fuel pump
 /// or bus wash running.
-pub(super) fn after_humans(cx: AfterHumansCx, dt: f32) {
+pub(super) fn after_humans(mut cx: AfterHumansCx, dt: f32) {
     if let Some(f) = cx.people.on_foot.as_mut() {
         f.after_humans(cx.people.humans.as_ref(), cx.view.camera.as_mut());
+    }
+    eyes_at_wheel(&mut cx);
+    if !*cx.clock.paused {
+        cx.player
+            .tick_service(dt, cx.ui.service_msg, &mut cx.integrations.plugin_events);
+    }
+}
+
+/// The camera at the eyes of our player at the wheel of another's bus, which moves with the
+/// frames and not with the ticks: once more when the frame has it where it is drawn.
+pub(super) fn eyes_at_wheel(cx: &mut AfterHumansCx) {
+    if let Some(f) = cx.people.on_foot.as_mut() {
         let driven = cx.net.wheel.borrowing.owner();
         let bus = driven.and_then(|id| cx.net.remotes.remotes.get(&id));
         if let Some(b) = bus.filter(|_| f.eye_aboard().is_some()) {
@@ -179,10 +195,6 @@ pub(super) fn after_humans(cx: AfterHumansCx, dt: f32) {
             let choice = wheel.unwrap_or(0);
             f.see_from_wheel(b.vehicle(), choice, fov, cx.view.camera.as_mut());
         }
-    }
-    if !*cx.clock.paused {
-        cx.player
-            .tick_service(dt, cx.ui.service_msg, &mut cx.integrations.plugin_events);
     }
 }
 

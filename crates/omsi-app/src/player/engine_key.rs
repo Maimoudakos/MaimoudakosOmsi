@@ -27,7 +27,7 @@ impl Player {
         // key - has no `_off` to give)
         let was_down = self.axes.held(a);
         // (another player drives this bus)
-        if pressed && self.wheel.afar.is_some() {
+        if pressed && self.wheel.shut() && !self.wheel.away() {
             return;
         }
         self.axes.set(a, pressed);
@@ -97,7 +97,9 @@ impl Player {
             });
             self.take_momentary_frame_marker(a.name());
             if self.axes.held(a) || queued {
-                self.vehicle.trigger(&format!("{}_off", a.name()));
+                if !self.wheel.sent(a.name(), false) {
+                    self.vehicle.trigger(&format!("{}_off", a.name()));
+                }
             }
         }
         self.engine_repeat.0.clear();
