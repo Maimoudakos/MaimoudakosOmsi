@@ -14,7 +14,8 @@ impl RemoteVehicle {
         table: Arc<SyncTable>,
         pose: &Pose,
     ) -> Self {
-        let animations = animation_sync::Animations::new(table.animations.clone());
+        let mut animations = animation_sync::Animations::new(table.animations.clone());
+        animations.turns = table.turns.clone();
         RemoteVehicle {
             vehicle,
             name: pose.name.clone(),
