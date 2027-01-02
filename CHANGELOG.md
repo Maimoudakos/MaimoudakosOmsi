@@ -1017,6 +1017,8 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 - **A steering wheel in another player's bus**: it has its force feedback there, and with the lock "as the bus" it
   turns as far as that bus's and not your own one's. In any bus, a wheel that cannot be read for a moment leaves the
   steering where it was: it went to the middle and back.
+- **Another player's steering wheel no longer spins back once in every turn**: on buses whose script counts the
+  wheel's angle from 0 to 360 degrees and starts over, it was drawn going the whole turn backwards there.
 - **AI cars no longer jump back and forth for the guests of a multiplayer game**: the host told where a car was
   at its last simulation step under the time of the frame. It now tells where the car is at that time.
 - **Bicycles have their rider in a multiplayer game**: the guests saw them roll by with nobody on them, and the

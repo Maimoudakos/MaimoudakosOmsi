@@ -69,6 +69,7 @@ For each bus, with the owner (A) watching beside the driver (B):
 3. **Switches.** Click each switch of the dashboard ten times at a normal pace. Count what A sees: ten presses, none
    stuck, none twice. Tap the high beam flash: it goes out again.
 4. **Steering.** Five minutes: hold the middle, small corrections, quick left and right, full lock at walking pace.
+   Two turns of the wheel to each side, slowly: the one on the screen never spins back at the end of a turn.
    Once with the keys alone, and once with a controller plugged in but not touched, and once with a steering wheel.
 5. **Views.** F1, F2, F3, F4 and F1 again, while driving and while standing. Each shows the bus B drives. Turn and
    zoom in each. The mirrors are right.

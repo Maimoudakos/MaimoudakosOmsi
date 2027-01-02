@@ -19,6 +19,8 @@ pub struct SyncTable {
     pub doors: Vec<VarId>,
     /// All model animation inputs, independently of the capped pose values list.
     pub animations: hashbrown::HashSet<VarId>,
+    /// Those that only turn things: how much of them is a whole turn (`whole_turns`).
+    pub turns: hashbrown::HashMap<VarId, f32>,
     pub hash: u32,
     /// Variables of the horn: its switch and the volume its sound follows.
     pub horn: Vec<VarId>,
@@ -162,6 +164,7 @@ impl SyncTable {
             .collect();
         let animations =
             crate::animation_sync::model_variables(program, types.iter().map(|t| &t.model));
+        let turns = crate::animation_sync::whole_turns(program, types.iter().map(|t| &t.model));
         let var = |n: &str| -> Option<VarId> {
             let n = n.trim();
             if n.is_empty() || n.parse::<f32>().is_ok() {
@@ -432,6 +435,7 @@ impl SyncTable {
         key.push_str(&format!("doors:{}", doors.len()));
         SyncTable {
             animations,
+            turns,
             hash: fnv1a(key.as_bytes()).max(1),
             lamps,
             switches,
